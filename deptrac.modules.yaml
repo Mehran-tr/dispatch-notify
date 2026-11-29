@@ -1,6 +1,6 @@
 # Enforces module boundaries: modules talk to Shared, never to each other.
-# When v0.2 needs subscriptions from the Notification module, it gets them through a
-# published contract (an interface in Shared), not by importing Subscription internals.
+# Cross-module needs go through published contracts in src/Shared/Application/Contract
+# (e.g. Notification asks DeviceDirectory for devices; Subscription implements it).
 deptrac:
   paths:
     - ./src
@@ -20,10 +20,22 @@ deptrac:
       collectors:
         - type: directory
           value: src/Subscription/.*
+    - name: Notification
+      collectors:
+        - type: directory
+          value: src/Notification/.*
+    - name: Delivery
+      collectors:
+        - type: directory
+          value: src/Delivery/.*
 
   ruleset:
     Shared: ~
     ClientApp:
       - Shared
     Subscription:
+      - Shared
+    Notification:
+      - Shared
+    Delivery:
       - Shared

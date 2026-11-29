@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { ApiError, listSubscriptions, registerWebPush, revokeSubscription, type SubscriptionView } from './lib/api'
+import {
+  ApiError,
+  getNotification,
+  listSubscriptions,
+  registerWebPush,
+  revokeSubscription,
+  sendTestNotification,
+  type NotificationDetails,
+  type SubscriptionView,
+} from './lib/api'
 import { currentSubscription, isPushSupported, registerServiceWorker, showLocalTestNotification, subscribe } from './lib/push'
 
 const STORAGE_KEY = 'dispatch-notify.demo'
@@ -75,6 +84,20 @@ const disable = () =>
 
 const testLocally = () => run(showLocalTestNotification)
 
+const lastNotification = ref<NotificationDetails | null>(null)
+
+// Delivery is asynchronous (outbox -> fan-out worker -> delivery worker), so poll briefly for the outcome.
+const sendPush = () =>
+  run(async () => {
+    const { id } = await sendTestNotification(userId.value)
+    for (let i = 0; i < 10; i++) {
+      lastNotification.value = await getNotification(id)
+      const { pending } = lastNotification.value.summary
+      if (lastNotification.value.status === 'dispatched' && pending === 0) break
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+  })
+
 onMounted(async () => {
   if (!supported) return
   loadState()
@@ -98,7 +121,7 @@ onMounted(async () => {
       <img src="/icon.svg" alt="" width="40" height="40" />
       <div>
         <h1>Dispatch Notify</h1>
-        <p class="muted">Demo client · v0.1 (subscription management)</p>
+        <p class="muted">Demo client · v0.2 (subscriptions + Web Push delivery)</p>
       </div>
     </header>
 
@@ -116,11 +139,28 @@ onMounted(async () => {
       <div class="actions">
         <button v-if="!subscriptionId" :disabled="busy || configMissing || !userId" @click="enable">Enable notifications</button>
         <button v-else class="secondary" :disabled="busy" @click="disable">Disable on this device</button>
+        <button v-if="subscriptionId" :disabled="busy" @click="sendPush">Send test push</button>
         <button class="secondary" :disabled="busy" @click="testLocally">Local test notification</button>
       </div>
 
       <p v-if="subscriptionId" class="muted">Subscribed as <code>{{ subscriptionId }}</code></p>
       <p v-if="error" class="alert">{{ error }}</p>
+    </section>
+
+    <section v-if="lastNotification" class="card">
+      <div class="row">
+        <h2>Last notification</h2>
+        <span class="muted">{{ lastNotification.status }} · {{ lastNotification.deviceCount ?? '?' }} device(s)</span>
+      </div>
+      <p class="muted">
+        sent {{ lastNotification.summary.sent }} · failed {{ lastNotification.summary.failed }} · pending {{ lastNotification.summary.pending }}
+      </p>
+      <ul>
+        <li v-for="d in lastNotification.deliveries" :key="d.subscriptionId" :class="{ current: d.subscriptionId === subscriptionId }">
+          <strong>{{ d.status }}<span v-if="d.providerStatus"> · HTTP {{ d.providerStatus }}</span></strong>
+          <span v-if="d.error" class="muted">{{ d.failureKind }}: {{ d.error }}</span>
+        </li>
+      </ul>
     </section>
 
     <section v-if="supported" class="card">

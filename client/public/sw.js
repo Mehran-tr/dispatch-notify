@@ -1,7 +1,8 @@
 /* Service worker: receives pushes even when no tab of the app is open.
  *
- * Payload contract (sent by the backend from v0.2):
- *   { "title": string, "body": string, "url"?: string, "tag"?: string, "icon"?: string }
+ * Payload contract (rendered by Notification::pushPayload()):
+ *   { "id": string, "type": string, "title": string, "body": string,
+ *     "url": string|null, "tag": string|null, "data": object }
  */
 
 self.addEventListener('install', () => self.skipWaiting())

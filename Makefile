@@ -9,13 +9,20 @@ help: ## Show this help
 
 ## —— Stack ————————————————————————————————————————
 up: ## Build and start the stack (API :8080, demo client :5173)
-	$(DC) up -d --build --wait
+	$(DC) up -d --build
+	$(DC) up -d --wait php database rabbitmq client
 
 down: ## Stop the stack
 	$(DC) down --remove-orphans
 
 logs: ## Follow logs
 	$(DC) logs -f
+
+logs-workers: ## Follow worker logs (fan-out + deliveries)
+	$(DC) logs -f worker-fanout worker-deliveries
+
+scale: ## Scale delivery workers: make scale n=4
+	$(DC) up -d --no-recreate --scale worker-deliveries=$(n)
 
 sh: ## Shell into the PHP container
 	$(PHP) sh
@@ -29,6 +36,9 @@ migrate: ## Run database migrations
 
 client-app: ## Create a client app: make client-app name=acme
 	$(CONSOLE) app:client-app:create $(name)
+
+failed: ## Show messages that exhausted their retries
+	$(CONSOLE) messenger:failed:show
 
 vapid: ## Generate a VAPID key pair for Web Push
 	docker run --rm node:22-alpine npx --yes web-push generate-vapid-keys
@@ -56,4 +66,4 @@ cs-fix: ## Fix coding style
 
 qa: cs stan deptrac test ## Everything CI runs
 
-.PHONY: help up down logs sh install migrate client-app vapid test-db test stan deptrac cs cs-fix qa
+.PHONY: help up down logs logs-workers scale sh install migrate client-app failed vapid test-db test stan deptrac cs cs-fix qa

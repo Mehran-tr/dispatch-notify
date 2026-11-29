@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping
+                                      https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+
+    <!-- Highest-volume table (~80M rows/month at 1M users): monthly partitioning arrives in v0.3. -->
+    <entity name="App\Delivery\Domain\Delivery" table="deliveries">
+        <unique-constraints>
+            <!-- Idempotency key of the consumer: one delivery per notification per device. -->
+            <unique-constraint name="uniq_deliveries_notification_subscription" columns="notification_id,subscription_id"/>
+        </unique-constraints>
+
+        <id name="id" type="delivery_id" column="id"/>
+
+        <field name="clientAppId" column="client_app_id" type="client_app_id"/>
+        <!-- Cross-module references are plain UUIDs: no FK, no shared value objects. -->
+        <field name="notificationId" column="notification_id" type="guid"/>
+        <field name="subscriptionId" column="subscription_id" type="guid"/>
+        <field name="channel" type="string" length="16"/>
+        <field name="status" type="string" length="16" enum-type="App\Delivery\Domain\DeliveryStatus"/>
+        <field name="attempts" type="smallint"/>
+        <field name="providerStatus" column="provider_status" type="smallint" nullable="true"/>
+        <field name="failureKind" column="failure_kind" type="string" length="16" nullable="true" enum-type="App\Delivery\Domain\FailureKind"/>
+        <field name="error" type="string" length="500" nullable="true"/>
+        <field name="createdAt" column="created_at" type="datetimetz_immutable"/>
+        <field name="sentAt" column="sent_at" type="datetimetz_immutable" nullable="true"/>
+        <field name="failedAt" column="failed_at" type="datetimetz_immutable" nullable="true"/>
+    </entity>
+</doctrine-mapping>

@@ -6,7 +6,9 @@ FROM dunglas/frankenphp:1-php8.4 AS base
 WORKDIR /app
 
 RUN install-php-extensions \
+        amqp \
         apcu \
+        gmp \
         intl \
         opcache \
         pdo_pgsql \
