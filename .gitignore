@@ -1,0 +1,12 @@
+/.env.local
+/.env.local.php
+/.env.*.local
+/config/secrets/prod/prod.decrypt.private.php
+/var/
+/vendor/
+/.phpunit.cache/
+/.php-cs-fixer.cache
+/.deptrac.cache
+/client/node_modules/
+/client/dist/
+/client/.env.local

@@ -1,0 +1,59 @@
+DC      = docker compose
+PHP     = $(DC) exec php
+CONSOLE = $(PHP) php bin/console
+
+.DEFAULT_GOAL := help
+
+help: ## Show this help
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
+
+## —— Stack ————————————————————————————————————————
+up: ## Build and start the stack (API :8080, demo client :5173)
+	$(DC) up -d --build --wait
+
+down: ## Stop the stack
+	$(DC) down --remove-orphans
+
+logs: ## Follow logs
+	$(DC) logs -f
+
+sh: ## Shell into the PHP container
+	$(PHP) sh
+
+## —— App ——————————————————————————————————————————
+install: ## Install PHP dependencies
+	$(PHP) composer install
+
+migrate: ## Run database migrations
+	$(CONSOLE) doctrine:migrations:migrate --no-interaction
+
+client-app: ## Create a client app: make client-app name=acme
+	$(CONSOLE) app:client-app:create $(name)
+
+vapid: ## Generate a VAPID key pair for Web Push
+	docker run --rm node:22-alpine npx --yes web-push generate-vapid-keys
+
+## —— Quality ——————————————————————————————————————
+test-db: ## Create and migrate the test database
+	$(CONSOLE) doctrine:database:create --env=test --if-not-exists
+	$(CONSOLE) doctrine:migrations:migrate --env=test --no-interaction
+
+test: ## Run all tests
+	$(PHP) composer test
+
+stan: ## Static analysis (PHPStan, level max)
+	$(CONSOLE) cache:warmup --env=dev
+	$(PHP) composer stan
+
+deptrac: ## Architecture rules (layers + modules)
+	$(PHP) composer deptrac
+
+cs: ## Check coding style
+	$(PHP) composer cs
+
+cs-fix: ## Fix coding style
+	$(PHP) composer cs:fix
+
+qa: cs stan deptrac test ## Everything CI runs
+
+.PHONY: help up down logs sh install migrate client-app vapid test-db test stan deptrac cs cs-fix qa

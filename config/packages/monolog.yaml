@@ -1,0 +1,46 @@
+monolog:
+  channels:
+    - deprecation
+
+when@dev:
+  monolog:
+    handlers:
+      main:
+        type: stream
+        path: php://stderr
+        level: debug
+        channels: ['!event', '!deprecation']
+
+when@test:
+  monolog:
+    handlers:
+      main:
+        type: fingers_crossed
+        action_level: error
+        handler: nested
+        excluded_http_codes: [401, 404, 405, 409, 422]
+      nested:
+        type: stream
+        path: '%kernel.logs_dir%/%kernel.environment%.log'
+        level: debug
+
+when@prod:
+  monolog:
+    handlers:
+      # JSON to stderr: picked up by Docker / the log shipper, one event per line.
+      main:
+        type: fingers_crossed
+        action_level: error
+        handler: nested
+        excluded_http_codes: [401, 404, 405, 409, 422]
+        buffer_size: 50
+      nested:
+        type: stream
+        path: php://stderr
+        level: debug
+        formatter: monolog.formatter.json
+      deprecation:
+        type: stream
+        channels: [deprecation]
+        path: php://stderr
+        formatter: monolog.formatter.json

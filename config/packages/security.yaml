@@ -1,0 +1,22 @@
+security:
+  providers:
+    client_apps:
+      id: App\ClientApp\Infrastructure\Security\ClientAppUserProvider
+
+  firewalls:
+    dev:
+      pattern: ^/_(profiler|wdt)/
+      security: false
+    health:
+      pattern: ^/health$
+      security: false
+    api:
+      pattern: ^/v1/
+      stateless: true
+      provider: client_apps
+      custom_authenticators:
+        - App\ClientApp\Infrastructure\Security\ApiKeyAuthenticator
+      entry_point: App\ClientApp\Infrastructure\Security\ApiKeyAuthenticator
+
+  access_control:
+    - { path: ^/v1/, roles: ROLE_CLIENT_APP }

@@ -1,0 +1,13 @@
+.git
+.github
+.idea
+.vscode
+var
+vendor
+client/node_modules
+client/dist
+.env.local
+.env.*.local
+.phpunit.cache
+.php-cs-fixer.cache
+compose*.yaml

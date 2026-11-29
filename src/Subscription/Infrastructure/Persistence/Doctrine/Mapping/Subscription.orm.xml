@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping
+                                      https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+
+    <entity name="App\Subscription\Domain\Subscription" table="subscriptions">
+        <indexes>
+            <!-- Fan-out path: "all active devices of user X in app Y". Partial, so revoked rows cost nothing. -->
+            <index name="idx_subscriptions_active_user" columns="client_app_id,user_id,last_seen_at">
+                <options>
+                    <option name="where">status = 'active'</option>
+                </options>
+            </index>
+        </indexes>
+        <unique-constraints>
+            <!-- One row per physical address per tenant; registration upserts on this. -->
+            <unique-constraint name="uniq_subscriptions_app_fingerprint" columns="client_app_id,address_fingerprint"/>
+        </unique-constraints>
+
+        <id name="id" type="subscription_id" column="id"/>
+
+        <field name="clientAppId" column="client_app_id" type="client_app_id"/>
+        <field name="userId" column="user_id" type="user_id" length="191"/>
+        <field name="channel" type="string" length="16" enum-type="App\Subscription\Domain\Channel"/>
+        <field name="address" type="text"/>
+        <field name="addressFingerprint" column="address_fingerprint" type="string" length="64"/>
+        <field name="credentials" type="json" nullable="true">
+            <options>
+                <option name="jsonb">true</option>
+            </options>
+        </field>
+        <field name="userAgent" column="user_agent" type="string" length="512" nullable="true"/>
+        <field name="status" type="string" length="16" enum-type="App\Subscription\Domain\SubscriptionStatus"/>
+        <field name="createdAt" column="created_at" type="datetimetz_immutable"/>
+        <field name="lastSeenAt" column="last_seen_at" type="datetimetz_immutable"/>
+        <field name="revokedAt" column="revoked_at" type="datetimetz_immutable" nullable="true"/>
+    </entity>
+</doctrine-mapping>

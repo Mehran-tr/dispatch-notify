@@ -1,0 +1,29 @@
+# Enforces module boundaries: modules talk to Shared, never to each other.
+# When v0.2 needs subscriptions from the Notification module, it gets them through a
+# published contract (an interface in Shared), not by importing Subscription internals.
+deptrac:
+  paths:
+    - ./src
+  exclude_files:
+    - '#.*Kernel\.php$#'
+
+  layers:
+    - name: Shared
+      collectors:
+        - type: directory
+          value: src/Shared/.*
+    - name: ClientApp
+      collectors:
+        - type: directory
+          value: src/ClientApp/.*
+    - name: Subscription
+      collectors:
+        - type: directory
+          value: src/Subscription/.*
+
+  ruleset:
+    Shared: ~
+    ClientApp:
+      - Shared
+    Subscription:
+      - Shared

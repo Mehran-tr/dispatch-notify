@@ -1,0 +1,57 @@
+# Enforces the hexagonal dependency rule inside every module:
+#   UI -> Application -> Domain   (and Infrastructure implements Domain/Application ports)
+# The Domain must not know about Symfony or Doctrine (symfony/uid is the one accepted exception).
+deptrac:
+  paths:
+    - ./src
+  exclude_files:
+    - '#.*Kernel\.php$#'
+
+  layers:
+    - name: Domain
+      collectors:
+        - type: directory
+          value: src/[^/]+/Domain/.*
+    - name: Application
+      collectors:
+        - type: directory
+          value: src/[^/]+/Application/.*
+    - name: Infrastructure
+      collectors:
+        - type: directory
+          value: src/[^/]+/Infrastructure/.*
+    - name: UI
+      collectors:
+        - type: directory
+          value: src/[^/]+/UI/.*
+    - name: Uid
+      collectors:
+        - type: classNameRegex
+          value: '#^Symfony\\Component\\Uid\\#'
+    - name: Psr
+      collectors:
+        - type: classNameRegex
+          value: '#^Psr\\#'
+    - name: Framework
+      collectors:
+        - type: classNameRegex
+          value: '#^(Symfony|Doctrine)\\(?!Component\\Uid\\)#'
+
+  ruleset:
+    Domain:
+      - Uid
+    Application:
+      - Domain
+      - Psr
+    Infrastructure:
+      - Domain
+      - Application
+      - Uid
+      - Psr
+      - Framework
+    UI:
+      - Application
+      - Domain
+      - Infrastructure
+      - Psr
+      - Framework

@@ -1,0 +1,53 @@
+# Local development stack. RabbitMQ (v0.2) and Redis (v0.4) join when the code uses them.
+services:
+  php:
+    build:
+      context: .
+      target: dev
+    environment:
+      DATABASE_URL: postgresql://app:app@database:5432/dispatch_notify?serverVersion=17&charset=utf8
+    volumes:
+      - ./:/app
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "8080:80"
+    depends_on:
+      database:
+        condition: service_healthy
+
+  database:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: dispatch_notify
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d dispatch_notify"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  client:
+    image: node:22-alpine
+    working_dir: /client
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
+    environment:
+      VITE_API_TARGET: http://php:80
+    volumes:
+      - ./client:/client
+      - client_node_modules:/client/node_modules
+    ports:
+      - "5173:5173"
+    depends_on:
+      - php
+
+volumes:
+  db_data:
+  caddy_data:
+  caddy_config:
+  client_node_modules:

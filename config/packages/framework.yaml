@@ -1,0 +1,18 @@
+framework:
+  secret: '%env(APP_SECRET)%'
+  http_method_override: false
+  handle_all_throwables: true
+  php_errors:
+    log: true
+  property_info:
+    with_constructor_extractor: true
+  router:
+    utf8: true
+  validation:
+    enabled: true
+  serializer:
+    enabled: true
+
+when@test:
+  framework:
+    test: true

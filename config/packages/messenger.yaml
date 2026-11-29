@@ -1,0 +1,15 @@
+framework:
+  messenger:
+    default_bus: command.bus
+    buses:
+      # Commands change state: each one runs inside a single DB transaction (flush + commit).
+      command.bus:
+        middleware:
+          - doctrine_ping_connection
+          - doctrine_transaction
+      # Queries are read-only.
+      query.bus: ~
+
+    # Async transports (RabbitMQ) arrive in v0.2 together with the outbox relay.
+    transports: {}
+    routing: {}

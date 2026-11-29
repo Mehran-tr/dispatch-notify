@@ -1,0 +1,54 @@
+doctrine:
+  dbal:
+    url: '%env(resolve:DATABASE_URL)%'
+    profiling_collect_backtrace: '%kernel.debug%'
+    types:
+      client_app_id: App\Shared\Infrastructure\Persistence\Doctrine\Type\ClientAppIdType
+      user_id: App\Shared\Infrastructure\Persistence\Doctrine\Type\UserIdType
+      subscription_id: App\Subscription\Infrastructure\Persistence\Doctrine\Type\SubscriptionIdType
+
+  orm:
+    validate_xml_mapping: true
+    naming_strategy: doctrine.orm.naming_strategy.underscore_number_aware
+    enable_native_lazy_objects: true
+    report_fields_where_declared: true
+    controller_resolver:
+      auto_mapping: false
+    auto_mapping: false
+    # XML mapping keeps the Domain layer free of persistence annotations.
+    mappings:
+      ClientApp:
+        type: xml
+        is_bundle: false
+        dir: '%kernel.project_dir%/src/ClientApp/Infrastructure/Persistence/Doctrine/Mapping'
+        prefix: 'App\ClientApp\Domain'
+        alias: ClientApp
+      Subscription:
+        type: xml
+        is_bundle: false
+        dir: '%kernel.project_dir%/src/Subscription/Infrastructure/Persistence/Doctrine/Mapping'
+        prefix: 'App\Subscription\Domain'
+        alias: Subscription
+
+when@test:
+  doctrine:
+    dbal:
+      dbname_suffix: '_test%env(default::TEST_TOKEN)%'
+
+when@prod:
+  doctrine:
+    orm:
+      query_cache_driver:
+        type: pool
+        pool: doctrine.system_cache_pool
+      result_cache_driver:
+        type: pool
+        pool: doctrine.result_cache_pool
+
+  framework:
+    cache:
+      pools:
+        doctrine.result_cache_pool:
+          adapter: cache.app
+        doctrine.system_cache_pool:
+          adapter: cache.system
