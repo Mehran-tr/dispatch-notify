@@ -65,3 +65,40 @@ export async function listSubscriptions(userId: string): Promise<SubscriptionVie
   const { data } = await request<{ data: SubscriptionView[] }>('GET', `/v1/users/${encodeURIComponent(userId)}/subscriptions`)
   return data
 }
+
+export interface DeliveryStatus {
+  subscriptionId: string
+  channel: string
+  status: 'sending' | 'sent' | 'failed'
+  attempts: number
+  providerStatus: number | null
+  failureKind: 'permanent' | 'transient' | null
+  error: string | null
+  sentAt: string | null
+}
+
+export interface NotificationDetails {
+  id: string
+  status: 'accepted' | 'dispatched'
+  deviceCount: number | null
+  summary: { sent: number; failed: number; pending: number }
+  deliveries: DeliveryStatus[]
+}
+
+// Demo only: in production the client app's *backend* sends notifications, never a browser.
+export function sendTestNotification(userId: string): Promise<{ id: string }> {
+  return request('POST', '/v1/notifications', {
+    userId,
+    type: 'order.shipped',
+    title: 'Your order is on its way',
+    body: `Driver arrives at ${new Date(Date.now() + 20 * 60_000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`,
+    url: '/',
+    tag: 'order-42',
+    urgency: 'high',
+    ttl: 600,
+  })
+}
+
+export function getNotification(id: string): Promise<NotificationDetails> {
+  return request('GET', `/v1/notifications/${encodeURIComponent(id)}`)
+}

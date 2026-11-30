@@ -6,6 +6,8 @@ doctrine:
       client_app_id: App\Shared\Infrastructure\Persistence\Doctrine\Type\ClientAppIdType
       user_id: App\Shared\Infrastructure\Persistence\Doctrine\Type\UserIdType
       subscription_id: App\Subscription\Infrastructure\Persistence\Doctrine\Type\SubscriptionIdType
+      notification_id: App\Notification\Infrastructure\Persistence\Doctrine\Type\NotificationIdType
+      delivery_id: App\Delivery\Infrastructure\Persistence\Doctrine\Type\DeliveryIdType
 
   orm:
     validate_xml_mapping: true
@@ -29,6 +31,18 @@ doctrine:
         dir: '%kernel.project_dir%/src/Subscription/Infrastructure/Persistence/Doctrine/Mapping'
         prefix: 'App\Subscription\Domain'
         alias: Subscription
+      Notification:
+        type: xml
+        is_bundle: false
+        dir: '%kernel.project_dir%/src/Notification/Infrastructure/Persistence/Doctrine/Mapping'
+        prefix: 'App\Notification\Domain'
+        alias: Notification
+      Delivery:
+        type: xml
+        is_bundle: false
+        dir: '%kernel.project_dir%/src/Delivery/Infrastructure/Persistence/Doctrine/Mapping'
+        prefix: 'App\Delivery\Domain'
+        alias: Delivery
 
 when@test:
   doctrine:

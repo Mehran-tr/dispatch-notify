@@ -5,13 +5,17 @@ services:
     autowire: true
     autoconfigure: true
 
-  # Handlers are plain classes in the Application layer; the framework wiring lives here,
-  # so Application code never depends on Messenger attributes.
+  # Handlers and adapters are plain classes; the framework wiring lives here, so Application
+  # and Domain code never depend on Symfony attributes.
   _instanceof:
     App\Shared\Application\Bus\CommandHandler:
       tags: [{ name: messenger.message_handler, bus: command.bus }]
     App\Shared\Application\Bus\QueryHandler:
       tags: [{ name: messenger.message_handler, bus: query.bus }]
+    App\Shared\Application\Bus\AsyncMessageHandler:
+      tags: [{ name: messenger.message_handler, bus: async.bus }]
+    App\Delivery\Domain\Channel\ChannelSender:
+      tags: [app.channel_sender]
 
   App\:
     resource: '../src/'
@@ -20,8 +24,32 @@ services:
       - '../src/*/Domain/'
       - '../src/Shared/Infrastructure/Security/ClientAppUser.php'
 
+  # Receives every ChannelSender adapter (Web Push today; FCM, APNs... later).
+  App\Delivery\Application\ChannelSenderRegistry:
+    arguments:
+      $senders: !tagged_iterator app.channel_sender
+
   # Ports -> adapters (explicit, so the wiring is readable in one place)
   App\Shared\Application\Bus\CommandBus: '@App\Shared\Infrastructure\Bus\MessengerCommandBus'
   App\Shared\Application\Bus\QueryBus: '@App\Shared\Infrastructure\Bus\MessengerQueryBus'
+  App\Shared\Application\Bus\MessagePublisher: '@App\Shared\Infrastructure\Bus\MessengerMessagePublisher'
+  App\Shared\Application\Transaction\TransactionManager: '@App\Shared\Infrastructure\Persistence\Doctrine\DoctrineTransactionManager'
+
+  # Published module contracts
+  App\Shared\Application\Contract\DeviceDirectory: '@App\Subscription\Infrastructure\Contract\RepositoryDeviceDirectory'
+  App\Shared\Application\Contract\DeliveryStatusReader: '@App\Delivery\Infrastructure\Contract\RepositoryDeliveryStatusReader'
+
+  # Repositories
   App\ClientApp\Domain\ClientAppRepository: '@App\ClientApp\Infrastructure\Persistence\Doctrine\DoctrineClientAppRepository'
   App\Subscription\Domain\SubscriptionRepository: '@App\Subscription\Infrastructure\Persistence\Doctrine\DoctrineSubscriptionRepository'
+  App\Notification\Domain\NotificationRepository: '@App\Notification\Infrastructure\Persistence\Doctrine\DoctrineNotificationRepository'
+  App\Delivery\Domain\DeliveryRepository: '@App\Delivery\Infrastructure\Persistence\Doctrine\DoctrineDeliveryRepository'
+
+  # Third-party seams
+  App\Delivery\Infrastructure\Channel\WebPush\WebPushGateway: '@App\Delivery\Infrastructure\Channel\WebPush\MinishlinkWebPushGateway'
+
+when@test:
+  services:
+    # A fake push service: endpoints ending in /gone answer 410, /flaky 503, /slow no response.
+    App\Tests\Support\FakeWebPushGateway: ~
+    App\Delivery\Infrastructure\Channel\WebPush\WebPushGateway: '@App\Tests\Support\FakeWebPushGateway'

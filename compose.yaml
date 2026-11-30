@@ -1,19 +1,55 @@
-# Local development stack. RabbitMQ (v0.2) and Redis (v0.4) join when the code uses them.
+# Local development stack: API, two worker pools, PostgreSQL, RabbitMQ, demo client.
+# Redis joins in v0.4 (rate limits, quiet hours).
+
+x-app: &app
+  build:
+    context: .
+    target: dev
+  environment: &app-env
+    DATABASE_URL: postgresql://app:app@database:5432/dispatch_notify?serverVersion=17&charset=utf8
+    MESSENGER_DELIVERIES_DSN: amqp://app:app@rabbitmq:5672/%2f/deliveries
+  volumes:
+    - ./:/app
+  depends_on:
+    database:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+
 services:
   php:
-    build:
-      context: .
-      target: dev
-    environment:
-      DATABASE_URL: postgresql://app:app@database:5432/dispatch_notify?serverVersion=17&charset=utf8
+    <<: *app
     volumes:
       - ./:/app
       - caddy_data:/data
       - caddy_config:/config
     ports:
       - "8080:80"
+
+  # Outbox consumer: 1 notification -> N device deliveries. Low volume; one replica is plenty.
+  worker-fanout:
+    <<: *app
+    command: ["php", "bin/console", "messenger:consume", "fanout", "--time-limit=3600", "--memory-limit=256M", "-vv"]
+    environment:
+      <<: *app-env
+      RUN_MIGRATIONS: "0"
+    healthcheck:
+      disable: true
     depends_on:
-      database:
+      php:
+        condition: service_healthy
+
+  # Provider calls: scale this one horizontally (docker compose up --scale worker-deliveries=4).
+  worker-deliveries:
+    <<: *app
+    command: ["php", "bin/console", "messenger:consume", "deliveries", "--time-limit=3600", "--memory-limit=256M", "-vv"]
+    environment:
+      <<: *app-env
+      RUN_MIGRATIONS: "0"
+    healthcheck:
+      disable: true
+    depends_on:
+      php:
         condition: service_healthy
 
   database:
@@ -30,6 +66,19 @@ services:
       test: ["CMD-SHELL", "pg_isready -U app -d dispatch_notify"]
       interval: 5s
       timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: app
+      RABBITMQ_DEFAULT_PASS: app
+    ports:
+      - "15672:15672" # management UI: http://localhost:15672 (app / app)
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
       retries: 10
 
   client:

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping
+                                      https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+
+    <entity name="App\Notification\Domain\Notification" table="notifications">
+        <indexes>
+            <index name="idx_notifications_app_user_created" columns="client_app_id,user_id,created_at"/>
+        </indexes>
+        <unique-constraints>
+            <!-- NULL keys are not unique in PostgreSQL, so requests without a key never collide. -->
+            <unique-constraint name="uniq_notifications_app_idempotency_key" columns="client_app_id,idempotency_key"/>
+        </unique-constraints>
+
+        <id name="id" type="notification_id" column="id"/>
+
+        <field name="clientAppId" column="client_app_id" type="client_app_id"/>
+        <field name="userId" column="user_id" type="user_id" length="191"/>
+        <field name="type" type="string" length="64"/>
+        <embedded name="content" class="App\Notification\Domain\Content" use-column-prefix="false"/>
+        <field name="ttlSeconds" column="ttl_seconds" type="integer"/>
+        <field name="urgency" type="string" length="10" enum-type="App\Notification\Domain\Urgency"/>
+        <field name="idempotencyKey" column="idempotency_key" type="string" length="255" nullable="true"/>
+        <field name="requestFingerprint" column="request_fingerprint" type="string" length="64"/>
+        <field name="status" type="string" length="16" enum-type="App\Notification\Domain\NotificationStatus"/>
+        <field name="deviceCount" column="device_count" type="integer" nullable="true"/>
+        <field name="createdAt" column="created_at" type="datetimetz_immutable"/>
+        <field name="dispatchedAt" column="dispatched_at" type="datetimetz_immutable" nullable="true"/>
+    </entity>
+</doctrine-mapping>

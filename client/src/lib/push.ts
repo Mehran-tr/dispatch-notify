@@ -39,7 +39,7 @@ export async function subscribe(vapidPublicKey: string): Promise<PushSubscriptio
 export async function showLocalTestNotification(): Promise<void> {
   const registration = await navigator.serviceWorker.ready
   await registration.showNotification('Your order is out for delivery', {
-    body: 'Local test from the service worker. Real pushes arrive in v0.2.',
+    body: 'Local test: shown by the service worker, without the backend.',
     icon: '/icon.svg',
     tag: 'order-123',
   })
