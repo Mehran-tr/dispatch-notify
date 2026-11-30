@@ -70,6 +70,38 @@ final class SubscriptionTest extends TestCase
         );
     }
 
+    public function testExpiresWhenThePushServiceReportsTheDeviceGone(): void
+    {
+        $s = $this->subscription();
+
+        self::assertTrue($s->expire('410 Gone', $this->now));
+        self::assertFalse($s->expire('410 Gone again', $this->now), 'repeated reports are no-ops');
+        self::assertSame(SubscriptionStatus::Expired, $s->status());
+        self::assertFalse($s->isActive());
+        self::assertSame('410 Gone', $s->expiryReason());
+    }
+
+    public function testRevokedSubscriptionStaysRevoked(): void
+    {
+        $s = $this->subscription();
+        $s->revoke($this->now);
+
+        self::assertFalse($s->expire('410 Gone', $this->now));
+        self::assertSame(SubscriptionStatus::Revoked, $s->status());
+    }
+
+    public function testReRegisteringReactivatesAnExpiredDevice(): void
+    {
+        $s = $this->subscription();
+        $s->expire('410 Gone', $this->now);
+
+        $s->renew(UserId::fromString('user-1'), $this->address(), null, $this->now->modify('+1 day'));
+
+        self::assertTrue($s->isActive());
+        self::assertNull($s->expiredAt());
+        self::assertNull($s->expiryReason());
+    }
+
     public function testUserAgentIsTrimmedAndTruncated(): void
     {
         $s = Subscription::register(SubscriptionId::generate(), ClientAppId::generate(), UserId::fromString('u'), $this->address(), '  '.str_repeat('x', 600).' ', $this->now);

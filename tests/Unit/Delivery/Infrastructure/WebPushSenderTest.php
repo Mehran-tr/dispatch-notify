@@ -38,6 +38,18 @@ final class WebPushSenderTest extends TestCase
         yield 'no response' => [null, FailureKind::Transient];
     }
 
+    public function testGoneSubscriptionsAreFlaggedForDeactivation(): void
+    {
+        self::assertTrue(WebPushSender::classify(new GatewayResponse(410))->deviceGone);
+        self::assertTrue(WebPushSender::classify(new GatewayResponse(404))->deviceGone);
+        self::assertFalse(WebPushSender::classify(new GatewayResponse(413))->deviceGone, 'payload problem, device is fine');
+    }
+
+    public function testRetryAfterIsPassedOnForRateLimits(): void
+    {
+        self::assertSame(30, WebPushSender::classify(new GatewayResponse(429, 'slow down', 30))->retryAfterSeconds);
+    }
+
     public function testOnlyHandlesWebPush(): void
     {
         $sender = new WebPushSender(new FakeWebPushGateway());

@@ -57,7 +57,9 @@ final class SubscriptionApiTest extends ApiTestCase
         $this->api('POST', '/v1/subscriptions', $app->plainApiKey, ['endpoint' => 'http://insecure.example.com/x'] + $this->webPushBody());
 
         self::assertResponseStatusCodeSame(422);
-        self::assertStringContainsString('https://', (string) $this->json()['detail']);
+        $detail = $this->json()['detail'];
+        \assert(\is_string($detail));
+        self::assertStringContainsString('https://', $detail);
     }
 
     public function testListsAndRevokesSubscriptionsOfAUser(): void

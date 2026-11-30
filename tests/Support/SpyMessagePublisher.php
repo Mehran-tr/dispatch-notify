@@ -11,9 +11,13 @@ final class SpyMessagePublisher implements MessagePublisher
     /** @var list<object> */
     public array $published = [];
 
-    public function publish(object $message): void
+    /** @var list<int> delay (seconds) of each published message, same order as */
+    public array $delays = [];
+
+    public function publish(object $message, int $delaySeconds = 0): void
     {
         $this->published[] = $message;
+        $this->delays[] = $delaySeconds;
     }
 
     /**

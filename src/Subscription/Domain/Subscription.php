@@ -22,6 +22,7 @@ class Subscription
     public const int MAX_ACTIVE_PER_USER = 20;
 
     public const int USER_AGENT_MAX_LENGTH = 512;
+    public const int EXPIRY_REASON_MAX_LENGTH = 200;
 
     private string $address;
     private string $addressFingerprint;
@@ -32,6 +33,8 @@ class Subscription
     private SubscriptionStatus $status;
     private \DateTimeImmutable $lastSeenAt;
     private ?\DateTimeImmutable $revokedAt = null;
+    private ?\DateTimeImmutable $expiredAt = null;
+    private ?string $expiryReason = null;
 
     private function __construct(
         private SubscriptionId $id,
@@ -74,6 +77,8 @@ class Subscription
         $this->status = SubscriptionStatus::Active;
         $this->lastSeenAt = $now;
         $this->revokedAt = null;
+        $this->expiredAt = null;
+        $this->expiryReason = null;
     }
 
     /** Idempotent: revoking an already revoked subscription is a no-op. */
@@ -85,6 +90,23 @@ class Subscription
 
         $this->status = SubscriptionStatus::Revoked;
         $this->revokedAt = $now;
+    }
+
+    /**
+     * The push service says this address is dead. Only active subscriptions expire: a revoked
+     * one stays revoked (the user's explicit choice wins), and repeated reports are no-ops.
+     */
+    public function expire(string $reason, \DateTimeImmutable $now): bool
+    {
+        if (SubscriptionStatus::Active !== $this->status) {
+            return false;
+        }
+
+        $this->status = SubscriptionStatus::Expired;
+        $this->expiredAt = $now;
+        $this->expiryReason = mb_substr($reason, 0, self::EXPIRY_REASON_MAX_LENGTH);
+
+        return true;
     }
 
     public function id(): SubscriptionId
@@ -151,6 +173,16 @@ class Subscription
     public function revokedAt(): ?\DateTimeImmutable
     {
         return $this->revokedAt;
+    }
+
+    public function expiredAt(): ?\DateTimeImmutable
+    {
+        return $this->expiredAt;
+    }
+
+    public function expiryReason(): ?string
+    {
+        return $this->expiryReason;
     }
 
     private function applyAddress(PushAddress $address): void

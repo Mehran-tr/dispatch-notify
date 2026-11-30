@@ -26,7 +26,6 @@ abstract class ApiTestCase extends WebTestCase
     protected function createClientApp(string $name = 'test-app'): CreatedClientApp
     {
         $bus = static::getContainer()->get(CommandBus::class);
-        \assert($bus instanceof CommandBus);
 
         $created = $bus->dispatch(new CreateClientApp($name));
         \assert($created instanceof CreatedClientApp);

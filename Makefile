@@ -1,3 +1,8 @@
+# Optional .env.docker overrides image names (registry mirror); see .env.docker.dist.
+-include .env.docker
+export
+
+NODE_IMAGE ?= node:22-alpine
 DC      = docker compose
 PHP     = $(DC) exec php
 CONSOLE = $(PHP) php bin/console
@@ -19,7 +24,7 @@ logs: ## Follow logs
 	$(DC) logs -f
 
 logs-workers: ## Follow worker logs (fan-out + deliveries)
-	$(DC) logs -f worker-fanout worker-deliveries
+	$(DC) logs -f worker-outbox worker-deliveries
 
 scale: ## Scale delivery workers: make scale n=4
 	$(DC) up -d --no-recreate --scale worker-deliveries=$(n)
@@ -37,11 +42,20 @@ migrate: ## Run database migrations
 client-app: ## Create a client app: make client-app name=acme
 	$(CONSOLE) app:client-app:create $(name)
 
-failed: ## Show messages that exhausted their retries
+failed: ## Dead-letter queue: messages whose handler kept failing
 	$(CONSOLE) messenger:failed:show
 
+failed-retry: ## Re-process the dead-letter queue (after fixing the cause)
+	$(CONSOLE) messenger:failed:retry --force
+
+recover: ## Recover stuck deliveries now (also runs every minute)
+	$(CONSOLE) app:deliveries:recover
+
+partitions: ## Show delivery-log partition changes without applying them
+	$(CONSOLE) app:deliveries:partitions --dry-run
+
 vapid: ## Generate a VAPID key pair for Web Push
-	docker run --rm node:22-alpine npx --yes web-push generate-vapid-keys
+	docker run --rm $(NODE_IMAGE) npx --yes web-push generate-vapid-keys
 
 ## —— Quality ——————————————————————————————————————
 test-db: ## Create and migrate the test database
@@ -66,4 +80,4 @@ cs-fix: ## Fix coding style
 
 qa: cs stan deptrac test ## Everything CI runs
 
-.PHONY: help up down logs logs-workers scale sh install migrate client-app failed vapid test-db test stan deptrac cs cs-fix qa
+.PHONY: help up down logs logs-workers scale sh install migrate client-app failed failed-retry recover partitions vapid test-db test stan deptrac cs cs-fix qa

@@ -32,6 +32,7 @@ class Notification
         private Content $content,
         private int $ttlSeconds,
         private Urgency $urgency,
+        private Category $category,
         private ?string $idempotencyKey,
         private string $requestFingerprint,
         private \DateTimeImmutable $createdAt,
@@ -50,6 +51,7 @@ class Notification
         ?IdempotencyKey $idempotencyKey,
         string $requestFingerprint,
         \DateTimeImmutable $now,
+        Category $category = Category::Transactional,
     ): self {
         if (1 !== preg_match('/^[a-z0-9][a-z0-9_.\-]{0,63}$/', $type)) {
             throw InvalidValue::because('Type must be 1-64 lowercase characters, e.g. "order.shipped".');
@@ -58,7 +60,7 @@ class Notification
             throw InvalidValue::because(\sprintf('TTL must be between 0 and %d seconds.', self::MAX_TTL_SECONDS));
         }
 
-        $notification = new self($id, $clientAppId, $userId, $type, $content, $ttlSeconds, $urgency, $idempotencyKey?->toString(), $requestFingerprint, $now);
+        $notification = new self($id, $clientAppId, $userId, $type, $content, $ttlSeconds, $urgency, $category, $idempotencyKey?->toString(), $requestFingerprint, $now);
 
         if (\strlen($notification->pushPayload()) > Content::MAX_PAYLOAD_BYTES) {
             throw InvalidValue::because(\sprintf('Notification payload exceeds %d bytes; shorten the body or data.', Content::MAX_PAYLOAD_BYTES));
@@ -137,6 +139,11 @@ class Notification
     public function urgency(): Urgency
     {
         return $this->urgency;
+    }
+
+    public function category(): Category
+    {
+        return $this->category;
     }
 
     public function idempotencyKey(): ?string

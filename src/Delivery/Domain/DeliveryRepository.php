@@ -12,4 +12,12 @@ interface DeliveryRepository
 
     /** @return list<Delivery> oldest first */
     public function ofNotification(string $notificationId): array;
+
+    /**
+     * Unfinished deliveries whose lease or scheduled retry is older than $dueBefore:
+     * evidence of a crashed worker or a lost retry message.
+     *
+     * @return list<Delivery>
+     */
+    public function dueForRecovery(\DateTimeImmutable $dueBefore, int $limit): array;
 }

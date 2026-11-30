@@ -1,13 +1,18 @@
 # Local development stack: API, two worker pools, PostgreSQL, RabbitMQ, demo client.
 # Redis joins in v0.4 (rate limits, quiet hours).
 
+# Every image can be overridden for a registry mirror: copy .env.docker.dist to .env.docker.
 x-app: &app
   build:
     context: .
     target: dev
+    args:
+      PHP_IMAGE: ${PHP_IMAGE:-dunglas/frankenphp:1-php8.4}
+      COMPOSER_IMAGE: ${COMPOSER_IMAGE:-composer:2}
   environment: &app-env
     DATABASE_URL: postgresql://app:app@database:5432/dispatch_notify?serverVersion=17&charset=utf8
     MESSENGER_DELIVERIES_DSN: amqp://app:app@rabbitmq:5672/%2f/deliveries
+    MESSENGER_BULK_DELIVERIES_DSN: amqp://app:app@rabbitmq:5672/%2f/deliveries_bulk
   volumes:
     - ./:/app
   depends_on:
@@ -26,10 +31,12 @@ services:
     ports:
       - "8080:80"
 
-  # Outbox consumer: 1 notification -> N device deliveries. Low volume; one replica is plenty.
-  worker-fanout:
+  # PostgreSQL-backed queues: fan-out (1 notification -> N deliveries), integration events
+  # (e.g. expire dead devices), and the maintenance schedule (recovery, partitions).
+  # Low volume; keep exactly ONE replica (the schedule must have a single consumer).
+  worker-outbox:
     <<: *app
-    command: ["php", "bin/console", "messenger:consume", "fanout", "--time-limit=3600", "--memory-limit=256M", "-vv"]
+    command: ["php", "bin/console", "messenger:consume", "fanout", "events", "scheduler_maintenance", "--time-limit=3600", "--memory-limit=256M", "-vv"]
     environment:
       <<: *app-env
       RUN_MIGRATIONS: "0"
@@ -39,10 +46,11 @@ services:
       php:
         condition: service_healthy
 
-  # Provider calls: scale this one horizontally (docker compose up --scale worker-deliveries=4).
+  # Provider calls: scale this one horizontally (make scale n=4).
+  # Transports are listed by priority: bulk is only consumed while `deliveries` is empty.
   worker-deliveries:
     <<: *app
-    command: ["php", "bin/console", "messenger:consume", "deliveries", "--time-limit=3600", "--memory-limit=256M", "-vv"]
+    command: ["php", "bin/console", "messenger:consume", "deliveries", "deliveries_bulk", "--time-limit=3600", "--memory-limit=256M", "-vv"]
     environment:
       <<: *app-env
       RUN_MIGRATIONS: "0"
@@ -53,7 +61,7 @@ services:
         condition: service_healthy
 
   database:
-    image: postgres:17-alpine
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
     environment:
       POSTGRES_DB: dispatch_notify
       POSTGRES_USER: app
@@ -69,7 +77,7 @@ services:
       retries: 10
 
   rabbitmq:
-    image: rabbitmq:4-management-alpine
+    image: ${RABBITMQ_IMAGE:-rabbitmq:4-management-alpine}
     environment:
       RABBITMQ_DEFAULT_USER: app
       RABBITMQ_DEFAULT_PASS: app
@@ -82,7 +90,7 @@ services:
       retries: 10
 
   client:
-    image: node:22-alpine
+    image: ${NODE_IMAGE:-node:22-alpine}
     working_dir: /client
     command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
     environment:

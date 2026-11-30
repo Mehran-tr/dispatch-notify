@@ -21,6 +21,7 @@
         <embedded name="content" class="App\Notification\Domain\Content" use-column-prefix="false"/>
         <field name="ttlSeconds" column="ttl_seconds" type="integer"/>
         <field name="urgency" type="string" length="10" enum-type="App\Notification\Domain\Urgency"/>
+        <field name="category" type="string" length="16" enum-type="App\Notification\Domain\Category"/>
         <field name="idempotencyKey" column="idempotency_key" type="string" length="255" nullable="true"/>
         <field name="requestFingerprint" column="request_fingerprint" type="string" length="64"/>
         <field name="status" type="string" length="16" enum-type="App\Notification\Domain\NotificationStatus"/>

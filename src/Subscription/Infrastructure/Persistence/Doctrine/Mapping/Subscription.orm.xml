@@ -35,5 +35,7 @@
         <field name="createdAt" column="created_at" type="datetimetz_immutable"/>
         <field name="lastSeenAt" column="last_seen_at" type="datetimetz_immutable"/>
         <field name="revokedAt" column="revoked_at" type="datetimetz_immutable" nullable="true"/>
+        <field name="expiredAt" column="expired_at" type="datetimetz_immutable" nullable="true"/>
+        <field name="expiryReason" column="expiry_reason" type="string" length="200" nullable="true"/>
     </entity>
 </doctrine-mapping>

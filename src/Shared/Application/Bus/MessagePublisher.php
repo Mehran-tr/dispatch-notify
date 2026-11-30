@@ -12,5 +12,6 @@ namespace App\Shared\Application\Bus;
  */
 interface MessagePublisher
 {
-    public function publish(object $message): void;
+    /** @param int $delaySeconds 0 = as soon as possible; otherwise the broker holds the message back */
+    public function publish(object $message, int $delaySeconds = 0): void;
 }

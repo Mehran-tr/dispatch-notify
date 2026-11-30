@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Notification\UI\Http\Request;
 
+use App\Notification\Domain\Category;
 use App\Notification\Domain\Content;
 use App\Notification\Domain\Notification;
 use App\Notification\Domain\Urgency;
@@ -36,6 +37,8 @@ final readonly class SendNotificationRequest
         public ?int $ttl = null,
         #[Assert\Choice(callback: [Urgency::class, 'values'])]
         public ?string $urgency = null,
+        #[Assert\Choice(callback: [Category::class, 'values'])]
+        public ?string $category = null,
     ) {
     }
 }

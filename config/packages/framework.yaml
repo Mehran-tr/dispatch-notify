@@ -4,14 +4,14 @@ framework:
   handle_all_throwables: true
   php_errors:
     log: true
-  property_info:
-    with_constructor_extractor: true
   router:
     utf8: true
   validation:
     enabled: true
   serializer:
     enabled: true
+  property_info:
+    with_constructor_extractor: true
 
 when@test:
   framework:

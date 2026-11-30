@@ -48,7 +48,29 @@ final class MinishlinkWebPushGateway implements WebPushGateway
             $options,
         );
 
-        return new GatewayResponse($report->getResponse()?->getStatusCode(), $report->getReason());
+        $response = $report->getResponse();
+
+        return new GatewayResponse(
+            $response?->getStatusCode(),
+            $report->getReason(),
+            self::retryAfterSeconds($response?->getHeaderLine('Retry-After') ?? ''),
+        );
+    }
+
+    /** Retry-After is either delta-seconds or an HTTP date (RFC 9110 §10.2.3). */
+    private static function retryAfterSeconds(string $header): ?int
+    {
+        $header = trim($header);
+        if ('' === $header) {
+            return null;
+        }
+        if (ctype_digit($header)) {
+            return (int) $header;
+        }
+
+        $date = \DateTimeImmutable::createFromFormat(\DATE_RFC7231, $header);
+
+        return false === $date ? null : max(0, $date->getTimestamp() - time());
     }
 
     private function client(): WebPush

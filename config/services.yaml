@@ -24,6 +24,13 @@ services:
       - '../src/*/Domain/'
       - '../src/Shared/Infrastructure/Security/ClientAppUser.php'
 
+  # Retry budget and backoff for transient provider failures (ADR-0006).
+  App\Delivery\Domain\RetryPolicy:
+    arguments:
+      $maxAttempts: '%env(int:DELIVERY_MAX_ATTEMPTS)%'
+      $baseDelaySeconds: '%env(int:DELIVERY_RETRY_BASE_SECONDS)%'
+      $maxDelaySeconds: '%env(int:DELIVERY_RETRY_MAX_SECONDS)%'
+
   # Receives every ChannelSender adapter (Web Push today; FCM, APNs... later).
   App\Delivery\Application\ChannelSenderRegistry:
     arguments:
@@ -38,6 +45,7 @@ services:
   # Published module contracts
   App\Shared\Application\Contract\DeviceDirectory: '@App\Subscription\Infrastructure\Contract\RepositoryDeviceDirectory'
   App\Shared\Application\Contract\DeliveryStatusReader: '@App\Delivery\Infrastructure\Contract\RepositoryDeliveryStatusReader'
+  App\Shared\Application\Contract\NotificationRenderer: '@App\Notification\Infrastructure\Contract\RepositoryNotificationRenderer'
 
   # Repositories
   App\ClientApp\Domain\ClientAppRepository: '@App\ClientApp\Infrastructure\Persistence\Doctrine\DoctrineClientAppRepository'

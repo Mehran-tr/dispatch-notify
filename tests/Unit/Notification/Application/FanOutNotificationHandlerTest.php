@@ -59,6 +59,8 @@ final class FanOutNotificationHandlerTest extends TestCase
         self::assertSame($notification->pushPayload(), $deliveries[0]->payload);
         self::assertSame('order-42', $deliveries[0]->topic);
         self::assertSame('high', $deliveries[0]->urgency);
+        self::assertSame(1, $deliveries[0]->attempt);
+        self::assertFalse($deliveries[0]->isBulk());
         self::assertSame(NotificationStatus::Dispatched, $notification->status());
         self::assertSame(2, $notification->deviceCount());
     }

@@ -4,7 +4,11 @@
                   xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping
                                       https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
 
-    <!-- Highest-volume table (~80M rows/month at 1M users): monthly partitioning arrives in v0.3. -->
+    <!--
+        Highest-volume table (~80M rows/month at 1M users). In PostgreSQL it is partitioned by month
+        on notification_id (a time-ordered UUIDv7); see ADR-0007 and the v0.3 migration. The physical
+        schema is owned by migrations and excluded from schema diffs (doctrine.yaml schema_filter).
+    -->
     <entity name="App\Delivery\Domain\Delivery" table="deliveries">
         <unique-constraints>
             <!-- Idempotency key of the consumer: one delivery per notification per device. -->
@@ -24,6 +28,9 @@
         <field name="failureKind" column="failure_kind" type="string" length="16" nullable="true" enum-type="App\Delivery\Domain\FailureKind"/>
         <field name="error" type="string" length="500" nullable="true"/>
         <field name="createdAt" column="created_at" type="datetimetz_immutable"/>
+        <field name="lastAttemptAt" column="last_attempt_at" type="datetimetz_immutable"/>
+        <!-- Lease expiry of an in-flight attempt, or time of the next scheduled retry. -->
+        <field name="dueAt" column="due_at" type="datetimetz_immutable" nullable="true"/>
         <field name="sentAt" column="sent_at" type="datetimetz_immutable" nullable="true"/>
         <field name="failedAt" column="failed_at" type="datetimetz_immutable" nullable="true"/>
     </entity>

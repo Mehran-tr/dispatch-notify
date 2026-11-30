@@ -4,12 +4,11 @@ declare(strict_types=1);
 
 namespace App\Notification\Application\FanOut;
 
-use App\Notification\Domain\Notification;
+use App\Notification\Application\Rendering\NotificationRendering;
 use App\Notification\Domain\NotificationId;
 use App\Notification\Domain\NotificationRepository;
 use App\Shared\Application\Bus\AsyncMessageHandler;
 use App\Shared\Application\Bus\MessagePublisher;
-use App\Shared\Application\Contract\Device;
 use App\Shared\Application\Contract\DeviceDirectory;
 use App\Shared\Application\Message\DeliverToDevice;
 use App\Shared\Application\Transaction\TransactionManager;
@@ -49,9 +48,10 @@ final readonly class FanOutNotificationHandler implements AsyncMessageHandler
                 return; // redelivered job, already fanned out
             }
 
+            $rendered = NotificationRendering::of($notification);
             $devices = $this->devices->activeDevicesOf($notification->clientAppId(), $notification->userId());
             foreach ($devices as $device) {
-                $this->publisher->publish($this->deliveryFor($notification, $device));
+                $this->publisher->publish(DeliverToDevice::for($rendered, $device->subscriptionId));
             }
 
             $notification->markDispatched(\count($devices), $this->clock->now());
@@ -59,19 +59,5 @@ final readonly class FanOutNotificationHandler implements AsyncMessageHandler
 
             $this->logger->info('Notification fanned out', ['notificationId' => $message->notificationId, 'devices' => \count($devices)]);
         });
-    }
-
-    private function deliveryFor(Notification $notification, Device $device): DeliverToDevice
-    {
-        return new DeliverToDevice(
-            clientAppId: $notification->clientAppId()->toString(),
-            notificationId: $notification->id()->toString(),
-            subscriptionId: $device->subscriptionId,
-            payload: $notification->pushPayload(),
-            ttlSeconds: $notification->ttlSeconds(),
-            urgency: $notification->urgency()->value,
-            topic: $notification->content()->tag(),
-            expiresAt: $notification->expiresAt()->format(\DATE_ATOM),
-        );
     }
 }

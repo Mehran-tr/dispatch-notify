@@ -6,8 +6,9 @@ notify a user; the service handles devices, fan-out, delivery, and per-device ou
 Designed for **1M users** (≈1.5M devices), built as a **modular monolith** with **hexagonal
 architecture** inside each module, and with architecture rules enforced in CI.
 
-> Status: **v0.2**. Notification intake with `Idempotency-Key`, transactional outbox, RabbitMQ,
-> fan-out workers, and real Web Push delivery. See the [roadmap](#roadmap).
+> Status: **v0.3**. Intake with `Idempotency-Key`, transactional outbox, RabbitMQ, fan-out,
+> Web Push delivery, **retries with backoff and jitter, crash recovery, dead-token cleanup,
+> transactional/bulk lanes and a partitioned delivery log**. See the [roadmap](#roadmap).
 
 ---
 
@@ -16,13 +17,16 @@ architecture** inside each module, and with architecture rules enforced in CI.
 ```mermaid
 flowchart LR
     CA[Client app backend] -- "POST /v1/notifications<br/>X-Api-Key, Idempotency-Key" --> API[HTTP API]
-    API -- "1 transaction" --> DB[(PostgreSQL<br/>notifications + outbox)]
-    DB -- "LISTEN/NOTIFY" --> FO[worker-fanout]
-    FO -- "1 msg per device" --> MQ{{RabbitMQ<br/>deliveries}}
-    MQ --> DW[worker-deliveries ×N]
+    API -- "1 transaction" --> DB[(PostgreSQL<br/>notifications · outbox · events<br/>deliveries partitioned by month)]
+    DB -- "LISTEN/NOTIFY" --> OW[worker-outbox<br/>fan-out · events · schedule]
+    OW -- "1 msg per device" --> MQ{{RabbitMQ<br/>deliveries · deliveries_bulk<br/>+ delay queues}}
+    MQ --> DW[worker-deliveries ×N<br/>transactional first]
     DW -- "claim → send → record" --> DB
+    DW -. "retry n+1, delayed" .-> MQ
     DW -- "VAPID + aes128gcm" --> PS[Push services<br/>FCM / Mozilla / Apple]
     PS --> B[Browser service worker]
+    DW -- "410 Gone → DeviceUnreachable" --> DB
+    OW -- "every minute: recover stuck deliveries" --> DB
 ```
 
 **Why it is built this way**
@@ -34,6 +38,11 @@ flowchart LR
 | Queue redelivery must not double-send | **Idempotent consumers**: fan-out is a no-op once dispatched, and each delivery claims a row unique on `(notification, device)` |
 | A slow push service must not exhaust DB connections | The provider HTTP call runs *between* two short transactions, never inside one |
 | "Device gone" vs "provider down" need different handling | `SendResult` is `sent`, `permanent` or `transient` ([ADR-0005](docs/adr/0005-web-push-adapter.md)) |
+| A provider outage must not become a retry storm | Exponential backoff with **full jitter**, `Retry-After` respected, 5-attempt budget, never past the TTL ([ADR-0006](docs/adr/0006-retries-recovery-and-token-hygiene.md)) |
+| A crashed worker must not lose a delivery | Attempts hold a 5-minute lease; a scheduled job recovers expired leases and lost retry messages |
+| Dead subscriptions must not waste provider calls | 404/410 publishes `DeviceUnreachable` (outbox) and the device is expired; re-registering reactivates it |
+| A 1.5M-device campaign must not delay an OTP | `category: bulk` uses its own queue, and workers drain the transactional queue first |
+| 80M delivery rows per month must not bloat the DB | Monthly partitions keyed on UUIDv7 `notification_id`, so the idempotency index stays enforceable; retention is `DROP TABLE` ([ADR-0007](docs/adr/0007-partitioned-delivery-log.md)) |
 | Adding FCM or APNs later | Implement `ChannelSender`. The adapter is auto-registered and no core code changes |
 | Throughput scales with load | Stateless API plus `worker-deliveries` scaled horizontally (`make scale n=8`) |
 
@@ -42,9 +51,9 @@ flowchart LR
 | Module | Owns | Talks to others via |
 |---|---|---|
 | `ClientApp` | Tenants, API keys, authentication | — |
-| `Subscription` | Devices / push addresses per user | publishes `DeviceDirectory` |
-| `Notification` | Intake, idempotency, fan-out | uses `DeviceDirectory`, `DeliveryStatusReader`; emits `DeliverToDevice` |
-| `Delivery` | Per-device sending and outcomes, channel adapters | publishes `DeliveryStatusReader`; consumes `DeliverToDevice` |
+| `Subscription` | Devices / push addresses per user, expiry of dead devices | publishes `DeviceDirectory`; consumes `DeviceUnreachable` |
+| `Notification` | Intake, idempotency, fan-out, lanes | publishes `NotificationRenderer`; uses `DeviceDirectory`, `DeliveryStatusReader`; emits `DeliverToDevice` |
+| `Delivery` | Sending, retries, recovery, outcomes, channel adapters, delivery-log partitions | publishes `DeliveryStatusReader`; consumes `DeliverToDevice`; emits `DeviceUnreachable` |
 | `Shared` | IDs, bus/transaction ports, **published contracts**, error handling | — |
 
 ```
@@ -65,20 +74,23 @@ Modules never import each other. Every cross-module call goes through an interfa
 | Users / devices | 1M / ~1.5M subscriptions |
 | Transactional sends | ~1.5M/day ≈ 20/s avg, **~200/s peak** → outbox on PostgreSQL is ample |
 | Broadcast | 1.5M deliveries in 10 min ≈ **2,500/s** → RabbitMQ + horizontally scaled workers |
-| Delivery rows | ~80M/month → monthly partitions + 90-day retention (v0.3) |
+| Delivery rows | ~80M/month → monthly partitions + 90-day retention |
 
 ## Getting started
 
-Requirements: Docker + Docker Compose, `make`.
+Requirements: Docker + Docker Compose, `make`. If Docker Hub is not reachable from your network,
+copy `.env.docker.dist` to `.env.docker` and point the image names at your registry mirror.
 
 ```bash
-make up                         # API :8080, workers, PostgreSQL, RabbitMQ (:15672), demo client :5173
+make up                         # API :8080, worker-outbox, worker-deliveries, PostgreSQL, RabbitMQ (:15672), client :5173
 make client-app name=demo       # prints the API key once
 make vapid                      # prints a VAPID key pair
 ```
 
 1. Put **both** VAPID keys into `.env.local` (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, plus a real
    `VAPID_SUBJECT`), then run `docker compose restart worker-deliveries`.
+
+   Behind a proxy? See [Docker behind a proxy](docs/docker-behind-proxy.md).
 2. `cp client/.env.example client/.env.local`, paste the API key and the VAPID **public** key, then run
    `docker compose restart client`.
 3. Open http://localhost:5173, click **Enable notifications**, then **Send test push**.
@@ -123,9 +135,11 @@ curl -s http://localhost:8080/v1/notifications/0193... -H "X-Api-Key: $API_KEY"
   "id": "0193...", "status": "dispatched", "deviceCount": 2,
   "summary": { "sent": 1, "failed": 1, "pending": 0 },
   "deliveries": [
-    { "channel": "web_push", "status": "sent",   "providerStatus": 201, "failureKind": null },
-    { "channel": "web_push", "status": "failed", "providerStatus": 410, "failureKind": "permanent",
-      "error": "Subscription expired or was unsubscribed." }
+    { "channel": "web_push", "status": "sent",     "attempts": 1, "providerStatus": 201 },
+    { "channel": "web_push", "status": "failed",   "attempts": 1, "providerStatus": 410,
+      "failureKind": "permanent", "error": "Subscription expired or was unsubscribed." },
+    { "channel": "web_push", "status": "retrying", "attempts": 2, "providerStatus": 503,
+      "failureKind": "transient", "error": "Push service error: Service Unavailable" }
   ]
 }
 ```
@@ -140,6 +154,7 @@ curl -s http://localhost:8080/v1/notifications/0193... -H "X-Api-Key: $API_KEY"
 | `data` | Flat map of scalars, ≤ 20 keys |
 | `ttl` | Seconds, `0` to `2419200`. Default `86400`. Not sent after expiry |
 | `urgency` | `very-low`, `low`, `normal` or `high` (RFC 8030) |
+| `category` | `transactional` (default) or `bulk`: selects the delivery lane |
 | Whole payload | ≤ 3 KB, so it fits the 4 KB Web Push limit after encryption |
 
 ## Quality gates
@@ -159,16 +174,18 @@ make qa        # php-cs-fixer, PHPStan (level max), Deptrac, PHPUnit
 
 | Command | Purpose |
 |---|---|
-| `make logs-workers` | Follow the fan-out and delivery workers |
+| `make logs-workers` | Follow `worker-outbox` and `worker-deliveries` |
 | `make scale n=4` | Run 4 delivery workers |
-| `make failed` | Inspect messages that exhausted their handler retries |
+| `make recover` | Recover stuck deliveries now (also runs every minute) |
+| `make partitions` | Preview delivery-log partition changes (applied daily at 03:15) |
+| `make failed` / `make failed-retry` | Inspect / replay the dead-letter queue (handler errors only) |
 | http://localhost:15672 | RabbitMQ management UI (login `app` / `app`) |
 
 ## Roadmap
 
 - [x] **v0.1**: skeleton, Docker, CI, tenants + API keys, subscription API, demo PWA
 - [x] **v0.2**: notification intake (`Idempotency-Key`), transactional outbox, RabbitMQ, fan-out, Web Push sender
-- [ ] **v0.3**: result-based retries with backoff + jitter, DLQ, dead-token cleanup (404/410 deactivate the device), stale-claim reaper, transactional vs bulk queues, partitioned delivery log
+- [x] **v0.3**: result-based retries with backoff + jitter, DLQ, dead-token cleanup, crash recovery, transactional vs bulk lanes, partitioned delivery log
 - [ ] **v0.4**: user preferences, quiet hours, rate limits (Redis), scheduling, HMAC request signing, per-app VAPID keys
 - [ ] **v0.5**: concurrent sending (batch handler), Prometheus metrics, Grafana dashboard, k6 load test against 1.5M seeded devices
 - [ ] **v1.0**: FCM sender (proves channel extensibility), final docs
@@ -180,6 +197,8 @@ make qa        # php-cs-fixer, PHPStan (level max), Deptrac, PHPUnit
 3. [API keys: random, hashed, shown once](docs/adr/0003-api-key-authentication.md)
 4. [Transactional outbox on PostgreSQL, idempotent consumers on RabbitMQ](docs/adr/0004-outbox-and-idempotent-consumers.md)
 5. [Web Push via minishlink/web-push behind a channel port](docs/adr/0005-web-push-adapter.md)
+6. [Result-based retries, a recovery job, and dead-token cleanup](docs/adr/0006-retries-recovery-and-token-hygiene.md)
+7. [Delivery log partitioned monthly on UUIDv7 notification IDs](docs/adr/0007-partitioned-delivery-log.md)
 
 ## License
 

@@ -58,6 +58,7 @@ final readonly class NotificationController
             ttlSeconds: $payload->ttl,
             urgency: $payload->urgency,
             idempotencyKey: $request->headers->get(self::IDEMPOTENCY_HEADER),
+            category: $payload->category,
         ));
         \assert($accepted instanceof AcceptedNotification);
 

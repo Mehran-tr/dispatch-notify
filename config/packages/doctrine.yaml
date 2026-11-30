@@ -2,6 +2,9 @@ doctrine:
   dbal:
     url: '%env(resolve:DATABASE_URL)%'
     profiling_collect_backtrace: '%kernel.debug%'
+    # The partitioned delivery log (parent + monthly partitions) is managed by hand-written
+    # migrations and DeliveryPartitions; keep it out of schema diffs (ADR-0007).
+    schema_filter: '~^(?!deliveries)~'
     types:
       client_app_id: App\Shared\Infrastructure\Persistence\Doctrine\Type\ClientAppIdType
       user_id: App\Shared\Infrastructure\Persistence\Doctrine\Type\UserIdType

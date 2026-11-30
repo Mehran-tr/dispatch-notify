@@ -8,6 +8,7 @@ use App\Notification\Application\FanOut\FanOutNotification;
 use App\Notification\Application\SendNotification\SendNotification;
 use App\Notification\Application\SendNotification\SendNotificationHandler;
 use App\Notification\Domain\Exception\IdempotencyKeyReused;
+use App\Notification\Domain\NotificationId;
 use App\Shared\Domain\ClientAppId;
 use App\Shared\Domain\Exception\InvalidValue;
 use App\Tests\Support\InMemoryNotificationRepository;
@@ -78,13 +79,28 @@ final class SendNotificationHandlerTest extends TestCase
         self::assertSame(2, $this->notifications->count());
     }
 
+    public function testDefaultsToTheTransactionalLane(): void
+    {
+        $accepted = ($this->handler)($this->command());
+
+        self::assertSame('transactional', $this->notifications->get(NotificationId::fromString($accepted->notificationId))?->category()->value);
+    }
+
+    public function testChangingTheCategoryIsADifferentRequest(): void
+    {
+        ($this->handler)($this->command(key: 'k1'));
+
+        $this->expectException(IdempotencyKeyReused::class);
+        ($this->handler)($this->command(key: 'k1', category: 'bulk'));
+    }
+
     public function testRejectsUnknownUrgency(): void
     {
         $this->expectException(InvalidValue::class);
         ($this->handler)($this->command(urgency: 'asap'));
     }
 
-    private function command(?string $key = null, string $title = 'Your order is on its way', ?int $ttl = null, ?string $urgency = null, ?string $clientAppId = null): SendNotification
+    private function command(?string $key = null, string $title = 'Your order is on its way', ?int $ttl = null, ?string $urgency = null, ?string $clientAppId = null, ?string $category = null): SendNotification
     {
         return new SendNotification(
             clientAppId: $clientAppId ?? $this->clientAppId,
@@ -98,6 +114,7 @@ final class SendNotificationHandlerTest extends TestCase
             ttlSeconds: $ttl,
             urgency: $urgency,
             idempotencyKey: $key,
+            category: $category,
         );
     }
 }

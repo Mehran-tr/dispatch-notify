@@ -10,3 +10,4 @@
 /client/node_modules/
 /client/dist/
 /client/.env.local
+/.env.docker

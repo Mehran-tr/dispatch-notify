@@ -10,23 +10,28 @@ use App\Delivery\Domain\Channel\SendResult;
 use App\Delivery\Domain\Delivery;
 use App\Delivery\Domain\DeliveryId;
 use App\Delivery\Domain\DeliveryRepository;
+use App\Delivery\Domain\RetryPolicy;
 use App\Shared\Application\Bus\AsyncMessageHandler;
+use App\Shared\Application\Bus\MessagePublisher;
 use App\Shared\Application\Contract\Device;
 use App\Shared\Application\Contract\DeviceDirectory;
 use App\Shared\Application\Message\DeliverToDevice;
+use App\Shared\Application\Message\DeviceUnreachable;
 use App\Shared\Application\Transaction\TransactionManager;
 use App\Shared\Domain\ClientAppId;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 
 /**
- * Idempotent consumer: claim -> send -> record, in two short transactions.
+ * Idempotent, attempt-aware consumer: claim -> send -> record -> (maybe) schedule retry.
  *
- * The provider HTTP call happens *outside* any DB transaction, so a slow push service never
- * holds a database connection or row locks.
- *
- * Known v0.2 limitation: a worker that dies between claim and record leaves the delivery in
- * "sending". v0.3 adds retries and a reaper for stale claims.
+ * - The provider HTTP call happens outside any DB transaction, so a slow push service never
+ *   holds a connection or row locks.
+ * - "Device gone" is published as DeviceUnreachable in the *same* transaction as the result
+ *   (outbox transport), so the subscription is deactivated exactly when the failure is recorded.
+ * - The retry message is published *after* the commit. If it were published before, a fast
+ *   consumer could read the row before the commit, see "sending", and drop it as a duplicate.
+ *   If the process dies between commit and publish, the reaper finds the overdue retry.
  */
 final readonly class DeliverToDeviceHandler implements AsyncMessageHandler
 {
@@ -35,6 +40,8 @@ final readonly class DeliverToDeviceHandler implements AsyncMessageHandler
         private DeviceDirectory $devices,
         private ChannelSenderRegistry $senders,
         private TransactionManager $transactions,
+        private MessagePublisher $publisher,
+        private RetryPolicy $retryPolicy,
         private ClockInterface $clock,
         private LoggerInterface $logger,
     ) {
@@ -45,43 +52,65 @@ final readonly class DeliverToDeviceHandler implements AsyncMessageHandler
         $clientAppId = ClientAppId::fromString($message->clientAppId);
         $device = $this->devices->find($clientAppId, $message->subscriptionId);
 
-        $delivery = $this->transactions->run(function () use ($message, $clientAppId, $device): ?Delivery {
-            if (null !== $this->deliveries->byNotificationAndDevice($message->notificationId, $message->subscriptionId)) {
-                return null;
-            }
-
-            $delivery = Delivery::claim(
-                DeliveryId::generate(),
-                $clientAppId,
-                $message->notificationId,
-                $message->subscriptionId,
-                $device->channel ?? 'unknown',
-                $this->clock->now(),
-            );
-            $this->deliveries->save($delivery);
-
-            return $delivery;
-        });
-
+        $delivery = $this->transactions->run(fn (): ?Delivery => $this->claim($message, $clientAppId, $device));
         if (null === $delivery) {
-            $this->logger->info('Duplicate delivery message ignored', ['notificationId' => $message->notificationId, 'subscriptionId' => $message->subscriptionId]);
+            $this->logger->info('Stale or duplicate delivery message ignored', $this->context($message));
 
             return;
         }
 
         $result = $this->attempt($message, $device);
 
-        $this->transactions->run(function () use ($delivery, $result): void {
-            $delivery->record($result, $this->clock->now());
+        $retryInSeconds = $this->transactions->run(function () use ($delivery, $result, $message): ?int {
+            $now = $this->clock->now();
+            $retryIn = $delivery->record($result, $now, $this->retryPolicy, new \DateTimeImmutable($message->expiresAt));
             $this->deliveries->save($delivery);
+
+            if ($result->deviceGone) {
+                $this->publisher->publish(new DeviceUnreachable(
+                    $message->clientAppId,
+                    $message->subscriptionId,
+                    $result->reason ?? 'Device unreachable',
+                    $now->format(\DATE_ATOM),
+                ));
+            }
+
+            return $retryIn;
         });
 
-        $this->logger->info('Delivery attempted', [
-            'notificationId' => $message->notificationId,
-            'subscriptionId' => $message->subscriptionId,
+        if (null !== $retryInSeconds) {
+            $this->publisher->publish($message->withAttempt($delivery->attempts() + 1), $retryInSeconds);
+        }
+
+        $this->logger->info('Delivery attempted', $this->context($message) + [
             'status' => $delivery->status()->value,
             'providerStatus' => $result->providerStatus,
+            'retryInSeconds' => $retryInSeconds,
         ]);
+    }
+
+    private function claim(DeliverToDevice $message, ClientAppId $clientAppId, ?Device $device): ?Delivery
+    {
+        $now = $this->clock->now();
+        $existing = $this->deliveries->byNotificationAndDevice($message->notificationId, $message->subscriptionId);
+
+        if (null === $existing) {
+            if (1 !== $message->attempt) {
+                return null; // a retry for a delivery we have no record of (e.g. dropped by retention)
+            }
+
+            $delivery = Delivery::claim(DeliveryId::generate(), $clientAppId, $message->notificationId, $message->subscriptionId, $device->channel ?? 'unknown', $now);
+            $this->deliveries->save($delivery);
+
+            return $delivery;
+        }
+
+        if (!$existing->beginAttempt($message->attempt, $now)) {
+            return null;
+        }
+        $this->deliveries->save($existing);
+
+        return $existing;
     }
 
     private function attempt(DeliverToDevice $message, ?Device $device): SendResult
@@ -117,5 +146,11 @@ final readonly class DeliverToDeviceHandler implements AsyncMessageHandler
 
             return SendResult::transientFailure('Sender error: '.$e->getMessage());
         }
+    }
+
+    /** @return array<string, int|string> */
+    private function context(DeliverToDevice $message): array
+    {
+        return ['notificationId' => $message->notificationId, 'subscriptionId' => $message->subscriptionId, 'attempt' => $message->attempt];
     }
 }

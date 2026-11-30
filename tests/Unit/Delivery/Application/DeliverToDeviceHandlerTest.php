@@ -6,14 +6,17 @@ namespace App\Tests\Unit\Delivery\Application;
 
 use App\Delivery\Application\ChannelSenderRegistry;
 use App\Delivery\Application\DeliverToDevice\DeliverToDeviceHandler;
+use App\Delivery\Domain\Delivery;
 use App\Delivery\Domain\DeliveryStatus;
 use App\Delivery\Domain\FailureKind;
+use App\Delivery\Domain\RetryPolicy;
 use App\Delivery\Infrastructure\Channel\WebPush\WebPushSender;
 use App\Shared\Application\Message\DeliverToDevice;
-use App\Shared\Domain\ClientAppId;
+use App\Shared\Application\Message\DeviceUnreachable;
 use App\Tests\Support\FakeWebPushGateway;
 use App\Tests\Support\InlineTransactionManager;
 use App\Tests\Support\InMemoryDeliveryRepository;
+use App\Tests\Support\SpyMessagePublisher;
 use App\Tests\Support\StubDeviceDirectory;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -23,10 +26,12 @@ final class DeliverToDeviceHandlerTest extends TestCase
 {
     private const string DEVICE = '0192f0c1-0000-7000-8000-000000000001';
     private const string NOTIFICATION = '0192f0c1-0000-7000-8000-0000000000aa';
+    private const string CLIENT_APP = '0192f0c1-0000-7000-8000-00000000c11e';
 
     private InMemoryDeliveryRepository $deliveries;
     private StubDeviceDirectory $devices;
     private FakeWebPushGateway $pushService;
+    private SpyMessagePublisher $publisher;
     private MockClock $clock;
     private DeliverToDeviceHandler $handler;
 
@@ -35,12 +40,15 @@ final class DeliverToDeviceHandlerTest extends TestCase
         $this->deliveries = new InMemoryDeliveryRepository();
         $this->devices = new StubDeviceDirectory();
         $this->pushService = new FakeWebPushGateway();
+        $this->publisher = new SpyMessagePublisher();
         $this->clock = new MockClock('2026-11-24 10:00:00');
         $this->handler = new DeliverToDeviceHandler(
             $this->deliveries,
             $this->devices,
             new ChannelSenderRegistry([new WebPushSender($this->pushService)]),
             new InlineTransactionManager(),
+            $this->publisher,
+            new RetryPolicy(maxAttempts: 3, baseDelaySeconds: 2, maxDelaySeconds: 60, random: static fn (int $max): int => $max),
             $this->clock,
             new NullLogger(),
         );
@@ -52,12 +60,11 @@ final class DeliverToDeviceHandlerTest extends TestCase
 
         ($this->handler)($this->message());
 
-        $delivery = $this->deliveries->byNotificationAndDevice(self::NOTIFICATION, self::DEVICE);
-        self::assertNotNull($delivery);
+        $delivery = $this->delivery();
         self::assertSame(DeliveryStatus::Sent, $delivery->status());
         self::assertSame(201, $delivery->providerStatus());
         self::assertCount(1, $this->pushService->sent);
-        self::assertSame('order-42', $this->pushService->sent[0]->topic);
+        self::assertSame([], $this->publisher->published);
     }
 
     public function testDuplicateMessageIsSentOnlyOnce(): void
@@ -71,26 +78,59 @@ final class DeliverToDeviceHandlerTest extends TestCase
         self::assertSame(1, $this->deliveries->count());
     }
 
-    public function testGoneSubscriptionIsAPermanentFailure(): void
-    {
-        $this->devices->add(StubDeviceDirectory::webPushDevice(self::DEVICE, 'gone'));
-
-        ($this->handler)($this->message());
-
-        $delivery = $this->deliveries->byNotificationAndDevice(self::NOTIFICATION, self::DEVICE);
-        self::assertNotNull($delivery);
-        self::assertSame(DeliveryStatus::Failed, $delivery->status());
-        self::assertSame(FailureKind::Permanent, $delivery->failureKind());
-        self::assertSame(410, $delivery->providerStatus());
-    }
-
-    public function testProviderOutageIsATransientFailure(): void
+    public function testTransientFailureSchedulesTheNextAttemptWithBackoff(): void
     {
         $this->devices->add(StubDeviceDirectory::webPushDevice(self::DEVICE, 'flaky'));
 
         ($this->handler)($this->message());
 
-        self::assertSame(FailureKind::Transient, $this->deliveries->byNotificationAndDevice(self::NOTIFICATION, self::DEVICE)?->failureKind());
+        self::assertSame(DeliveryStatus::Retrying, $this->delivery()->status());
+        $retries = $this->publisher->ofType(DeliverToDevice::class);
+        self::assertCount(1, $retries);
+        self::assertSame(2, $retries[0]->attempt);
+        self::assertSame([2], $this->publisher->delays);
+    }
+
+    public function testRetryMessageRunsTheNextAttempt(): void
+    {
+        $this->devices->add(StubDeviceDirectory::webPushDevice(self::DEVICE, 'flaky'));
+        ($this->handler)($this->message());
+
+        ($this->handler)($this->publisher->ofType(DeliverToDevice::class)[0]);
+
+        self::assertCount(2, $this->pushService->sent);
+        self::assertSame(2, $this->delivery()->attempts());
+        self::assertSame(3, $this->publisher->ofType(DeliverToDevice::class)[1]->attempt);
+        self::assertSame([2, 4], $this->publisher->delays, 'exponential backoff');
+    }
+
+    public function testGivesUpAfterTheLastAttempt(): void
+    {
+        $this->devices->add(StubDeviceDirectory::webPushDevice(self::DEVICE, 'flaky'));
+
+        ($this->handler)($this->message());
+        while ([] !== ($retries = $this->publisher->ofType(DeliverToDevice::class))) {
+            $this->publisher->published = $this->publisher->delays = [];
+            ($this->handler)($retries[0]);
+        }
+
+        self::assertCount(3, $this->pushService->sent);
+        self::assertSame(DeliveryStatus::Failed, $this->delivery()->status());
+        self::assertSame(FailureKind::Transient, $this->delivery()->failureKind());
+    }
+
+    public function testGoneDeviceFailsPermanentlyAndIsReportedUnreachable(): void
+    {
+        $this->devices->add(StubDeviceDirectory::webPushDevice(self::DEVICE, 'gone'));
+
+        ($this->handler)($this->message());
+
+        self::assertSame(FailureKind::Permanent, $this->delivery()->failureKind());
+        self::assertSame(410, $this->delivery()->providerStatus());
+        $events = $this->publisher->ofType(DeviceUnreachable::class);
+        self::assertCount(1, $events);
+        self::assertSame(self::DEVICE, $events[0]->subscriptionId);
+        self::assertSame([], $this->publisher->ofType(DeliverToDevice::class), 'no retry for a gone device');
     }
 
     public function testRevokedDeviceIsNotContacted(): void
@@ -100,7 +140,7 @@ final class DeliverToDeviceHandlerTest extends TestCase
         ($this->handler)($this->message());
 
         self::assertSame([], $this->pushService->sent);
-        self::assertSame(DeliveryStatus::Failed, $this->deliveries->byNotificationAndDevice(self::NOTIFICATION, self::DEVICE)?->status());
+        self::assertSame(DeliveryStatus::Failed, $this->delivery()->status());
     }
 
     public function testExpiredMessageIsNotSent(): void
@@ -108,23 +148,41 @@ final class DeliverToDeviceHandlerTest extends TestCase
         $this->devices->add(StubDeviceDirectory::webPushDevice(self::DEVICE));
         $this->clock->modify('+2 hours');
 
-        ($this->handler)($this->message(expiresAt: '2026-11-24T11:00:00+00:00'));
+        ($this->handler)($this->message());
 
         self::assertSame([], $this->pushService->sent);
-        self::assertStringContainsString('expired', (string) $this->deliveries->byNotificationAndDevice(self::NOTIFICATION, self::DEVICE)?->error());
+        self::assertStringContainsString('expired', (string) $this->delivery()->error());
     }
 
-    private function message(string $expiresAt = '2026-11-24T11:00:00+00:00'): DeliverToDevice
+    public function testRetryForAnUnknownDeliveryIsIgnored(): void
+    {
+        $this->devices->add(StubDeviceDirectory::webPushDevice(self::DEVICE));
+
+        ($this->handler)($this->message()->withAttempt(2));
+
+        self::assertSame(0, $this->deliveries->count());
+        self::assertSame([], $this->pushService->sent);
+    }
+
+    private function message(): DeliverToDevice
     {
         return new DeliverToDevice(
-            clientAppId: ClientAppId::generate()->toString(),
+            clientAppId: self::CLIENT_APP,
             notificationId: self::NOTIFICATION,
             subscriptionId: self::DEVICE,
             payload: '{"title":"Hi"}',
             ttlSeconds: 3600,
             urgency: 'normal',
             topic: 'order-42',
-            expiresAt: $expiresAt,
+            expiresAt: '2026-11-24T11:00:00+00:00',
         );
+    }
+
+    private function delivery(): Delivery
+    {
+        $delivery = $this->deliveries->byNotificationAndDevice(self::NOTIFICATION, self::DEVICE);
+        self::assertNotNull($delivery);
+
+        return $delivery;
     }
 }

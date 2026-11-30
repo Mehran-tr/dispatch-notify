@@ -19,6 +19,7 @@ final readonly class SendNotification
         public ?int $ttlSeconds = null,
         public ?string $urgency = null,
         public ?string $idempotencyKey = null,
+        public ?string $category = null,
     ) {
     }
 }

@@ -37,6 +37,63 @@ final class NotificationApiTest extends ApiTestCase
         self::assertSame(['sent' => 201, 'failed' => 410], $byStatus);
     }
 
+    public function testDeviceReportedGoneIsExpiredAndNoLongerTargeted(): void
+    {
+        $app = $this->createClientApp();
+        $this->registerDevice($app->plainApiKey, 'phone');
+        $this->registerDevice($app->plainApiKey, 'gone');
+
+        $this->api('POST', '/v1/notifications', $app->plainApiKey, $this->notificationBody());
+
+        $this->api('GET', '/v1/users/user-42/subscriptions', $app->plainApiKey);
+        $devices = $this->json()['data'];
+        self::assertIsArray($devices);
+        self::assertCount(1, $devices, 'the 410 device was expired via the DeviceUnreachable event');
+
+        $this->api('POST', '/v1/notifications', $app->plainApiKey, ['title' => 'Second'] + $this->notificationBody());
+        $id = $this->json()['id'];
+        \assert(\is_string($id));
+        $this->api('GET', '/v1/notifications/'.$id, $app->plainApiKey);
+        self::assertSame(1, $this->json()['deviceCount']);
+    }
+
+    public function testTransientFailuresAreRetriedUntilTheBudgetIsSpent(): void
+    {
+        $app = $this->createClientApp();
+        $this->registerDevice($app->plainApiKey, 'flaky');
+
+        $this->api('POST', '/v1/notifications', $app->plainApiKey, $this->notificationBody());
+        $id = $this->json()['id'];
+        \assert(\is_string($id));
+
+        // sync:// ignores delays, so all retries already ran inside the POST.
+        $this->api('GET', '/v1/notifications/'.$id, $app->plainApiKey);
+        $deliveries = $this->json()['deliveries'];
+        self::assertIsArray($deliveries);
+        self::assertIsArray($deliveries[0]);
+        self::assertSame('failed', $deliveries[0]['status']);
+        self::assertSame('transient', $deliveries[0]['failureKind']);
+        self::assertSame(5, $deliveries[0]['attempts']);
+        self::assertSame(503, $deliveries[0]['providerStatus']);
+    }
+
+    public function testBulkNotificationsAreDeliveredThroughTheBulkLane(): void
+    {
+        $app = $this->createClientApp();
+        $this->registerDevice($app->plainApiKey, 'phone');
+
+        $this->api('POST', '/v1/notifications', $app->plainApiKey, ['category' => 'bulk', 'type' => 'promo.black-friday'] + $this->notificationBody());
+        self::assertResponseStatusCodeSame(202);
+        $id = $this->json()['id'];
+        \assert(\is_string($id));
+
+        $this->api('GET', '/v1/notifications/'.$id, $app->plainApiKey);
+        self::assertSame('bulk', $this->json()['category']);
+        $summary = $this->json()['summary'];
+        self::assertIsArray($summary);
+        self::assertSame(1, $summary['sent']);
+    }
+
     public function testUserWithoutDevicesIsAcceptedAndDispatchedToNobody(): void
     {
         $app = $this->createClientApp();
@@ -58,6 +115,7 @@ final class NotificationApiTest extends ApiTestCase
         $this->apiWithIdempotencyKey($app->plainApiKey, 'order-42-shipped', $this->notificationBody());
         self::assertResponseStatusCodeSame(202);
         $id = $this->json()['id'];
+        \assert(\is_string($id));
 
         $this->apiWithIdempotencyKey($app->plainApiKey, 'order-42-shipped', $this->notificationBody());
         self::assertResponseStatusCodeSame(202);
@@ -91,6 +149,9 @@ final class NotificationApiTest extends ApiTestCase
         self::assertResponseStatusCodeSame(422);
 
         $this->api('POST', '/v1/notifications', $app->plainApiKey, ['urgency' => 'asap'] + $this->notificationBody());
+        self::assertResponseStatusCodeSame(422);
+
+        $this->api('POST', '/v1/notifications', $app->plainApiKey, ['category' => 'spam'] + $this->notificationBody());
         self::assertResponseStatusCodeSame(422);
     }
 

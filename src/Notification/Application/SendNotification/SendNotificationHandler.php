@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Notification\Application\SendNotification;
 
 use App\Notification\Application\FanOut\FanOutNotification;
+use App\Notification\Domain\Category;
 use App\Notification\Domain\Content;
 use App\Notification\Domain\Exception\IdempotencyKeyReused;
 use App\Notification\Domain\IdempotencyKey;
@@ -43,7 +44,9 @@ final readonly class SendNotificationHandler implements CommandHandler
         $ttl = $command->ttlSeconds ?? Notification::DEFAULT_TTL_SECONDS;
         $urgency = Urgency::tryFrom($command->urgency ?? Urgency::Normal->value)
             ?? throw InvalidValue::because(\sprintf('Urgency must be one of: %s.', implode(', ', Urgency::values())));
-        $fingerprint = self::fingerprint($command, $ttl, $urgency);
+        $category = Category::tryFrom($command->category ?? Category::Transactional->value)
+            ?? throw InvalidValue::because(\sprintf('Category must be one of: %s.', implode(', ', Category::values())));
+        $fingerprint = self::fingerprint($command, $ttl, $urgency, $category);
 
         if (null !== $idempotencyKey) {
             $previous = $this->notifications->byIdempotencyKey($clientAppId, $idempotencyKey);
@@ -67,6 +70,7 @@ final readonly class SendNotificationHandler implements CommandHandler
             $idempotencyKey,
             $fingerprint,
             $this->clock->now(),
+            $category,
         );
 
         $this->notifications->save($notification);
@@ -76,13 +80,13 @@ final readonly class SendNotificationHandler implements CommandHandler
     }
 
     /** Canonical hash of everything that defines the request (defaults applied), for Idempotency-Key checks. */
-    private static function fingerprint(SendNotification $c, int $ttl, Urgency $urgency): string
+    private static function fingerprint(SendNotification $c, int $ttl, Urgency $urgency, Category $category): string
     {
         $data = $c->data;
         ksort($data);
 
         return hash('sha256', json_encode(
-            [$c->userId, $c->type, $c->title, $c->body, $c->url, $c->tag, $data, $ttl, $urgency->value],
+            [$c->userId, $c->type, $c->title, $c->body, $c->url, $c->tag, $data, $ttl, $urgency->value, $category->value],
             \JSON_THROW_ON_ERROR,
         ));
     }

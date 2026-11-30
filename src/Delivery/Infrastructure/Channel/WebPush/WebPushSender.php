@@ -53,12 +53,12 @@ final readonly class WebPushSender implements ChannelSender
             null === $status => SendResult::transientFailure('No response from push service: '.$reason),
             $status >= 200 && $status < 300 => SendResult::sent($status),
             // The browser unsubscribed or the subscription expired: will never work again.
-            404 === $status, 410 === $status => SendResult::permanentFailure('Subscription expired or was unsubscribed.', $status),
+            404 === $status, 410 === $status => SendResult::deviceGone('Subscription expired or was unsubscribed.', $status),
             413 === $status => SendResult::permanentFailure('Payload too large for the push service.', $status),
             // 400 malformed, 401/403 VAPID rejected (e.g. key mismatch): fix config, retrying will not help.
             400 === $status, 401 === $status, 403 === $status => SendResult::permanentFailure('Rejected by push service: '.$reason, $status),
-            429 === $status => SendResult::transientFailure('Rate limited by push service.', $status),
-            $status >= 500 => SendResult::transientFailure('Push service error: '.$reason, $status),
+            429 === $status => SendResult::transientFailure('Rate limited by push service.', $status, $response->retryAfterSeconds),
+            $status >= 500 => SendResult::transientFailure('Push service error: '.$reason, $status, $response->retryAfterSeconds),
             default => SendResult::permanentFailure('Unexpected push service response: '.$reason, $status),
         };
     }
