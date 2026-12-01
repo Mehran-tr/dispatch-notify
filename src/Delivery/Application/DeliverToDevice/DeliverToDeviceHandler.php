@@ -139,6 +139,7 @@ final readonly class DeliverToDeviceHandler implements AsyncMessageHandler
                 $message->ttlSeconds,
                 $message->urgency,
                 $message->topic,
+                $message->clientAppId,
             ));
         } catch (\Throwable $e) {
             // Senders return provider errors as results; an exception means a bug or misconfiguration.

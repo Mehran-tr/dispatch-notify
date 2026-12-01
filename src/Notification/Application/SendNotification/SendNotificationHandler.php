@@ -46,6 +46,7 @@ final readonly class SendNotificationHandler implements CommandHandler
             ?? throw InvalidValue::because(\sprintf('Urgency must be one of: %s.', implode(', ', Urgency::values())));
         $category = Category::tryFrom($command->category ?? Category::Transactional->value)
             ?? throw InvalidValue::because(\sprintf('Category must be one of: %s.', implode(', ', Category::values())));
+        $sendAt = self::parseSendAt($command->sendAt);
         $fingerprint = self::fingerprint($command, $ttl, $urgency, $category);
 
         if (null !== $idempotencyKey) {
@@ -69,12 +70,16 @@ final readonly class SendNotificationHandler implements CommandHandler
             $urgency,
             $idempotencyKey,
             $fingerprint,
-            $this->clock->now(),
+            $now = $this->clock->now(),
             $category,
+            $sendAt,
         );
 
         $this->notifications->save($notification);
-        $this->publisher->publish(new FanOutNotification($notification->id()->toString()));
+
+        // Scheduled notifications wait in the outbox (Doctrine transport honours delays via available_at).
+        $delay = max(0, $notification->notBefore()->getTimestamp() - $now->getTimestamp());
+        $this->publisher->publish(new FanOutNotification($notification->id()->toString()), $delay);
 
         return new AcceptedNotification($notification->id()->toString(), replayed: false);
     }
@@ -86,8 +91,23 @@ final readonly class SendNotificationHandler implements CommandHandler
         ksort($data);
 
         return hash('sha256', json_encode(
-            [$c->userId, $c->type, $c->title, $c->body, $c->url, $c->tag, $data, $ttl, $urgency->value, $category->value],
+            [$c->userId, $c->type, $c->title, $c->body, $c->url, $c->tag, $data, $ttl, $urgency->value, $category->value, $c->sendAt],
             \JSON_THROW_ON_ERROR,
         ));
+    }
+
+    private static function parseSendAt(?string $sendAt): ?\DateTimeImmutable
+    {
+        if (null === $sendAt || '' === $sendAt) {
+            return null;
+        }
+
+        $parsed = \DateTimeImmutable::createFromFormat(\DATE_ATOM, $sendAt)
+            ?: \DateTimeImmutable::createFromFormat('Y-m-d\\TH:i:s.vP', $sendAt);
+        if (false === $parsed) {
+            throw InvalidValue::because('sendAt must be an ISO-8601 date-time with offset, e.g. "2026-12-01T09:00:00+01:00".');
+        }
+
+        return $parsed;
     }
 }

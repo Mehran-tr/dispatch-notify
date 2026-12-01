@@ -21,15 +21,17 @@ use Symfony\Component\Security\Http\Authenticator\Passport\SelfValidatingPasspor
 use Symfony\Component\Security\Http\EntryPoint\AuthenticationEntryPointInterface;
 
 /**
- * Authenticates server-to-server calls with an `X-Api-Key` header.
- * v0.4 adds HMAC request signing and per-app rate limiting on top of this.
+ * Authenticates server-to-server calls with an `X-Api-Key` header, plus an HMAC request
+ * signature when one is sent or the app requires it (RequestSignatureVerifier).
  */
 final class ApiKeyAuthenticator extends AbstractAuthenticator implements AuthenticationEntryPointInterface
 {
     public const string HEADER = 'X-Api-Key';
 
-    public function __construct(private readonly ClientAppRepository $clientApps)
-    {
+    public function __construct(
+        private readonly ClientAppRepository $clientApps,
+        private readonly RequestSignatureVerifier $signatures,
+    ) {
     }
 
     public function supports(Request $request): bool
@@ -51,9 +53,11 @@ final class ApiKeyAuthenticator extends AbstractAuthenticator implements Authent
             throw new CustomUserMessageAuthenticationException('Invalid API key.');
         }
 
-        return new SelfValidatingPassport(new UserBadge($hash, function (string $hash): ClientAppUser {
+        return new SelfValidatingPassport(new UserBadge($hash, function (string $hash) use ($request): ClientAppUser {
             $clientApp = $this->clientApps->byApiKeyHash($hash)
                 ?? throw new CustomUserMessageAuthenticationException('Invalid API key.');
+
+            $this->signatures->verify($request, $clientApp);
 
             return new ClientAppUser($clientApp->id(), $clientApp->name());
         }));

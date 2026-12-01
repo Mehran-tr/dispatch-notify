@@ -28,6 +28,10 @@ deptrac:
       collectors:
         - type: directory
           value: src/Delivery/.*
+    - name: Preference
+      collectors:
+        - type: directory
+          value: src/Preference/.*
 
   ruleset:
     Shared: ~
@@ -38,4 +42,6 @@ deptrac:
     Notification:
       - Shared
     Delivery:
+      - Shared
+    Preference:
       - Shared

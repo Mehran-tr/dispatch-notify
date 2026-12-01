@@ -15,7 +15,7 @@ help: ## Show this help
 ## —— Stack ————————————————————————————————————————
 up: ## Build and start the stack (API :8080, demo client :5173)
 	$(DC) up -d --build
-	$(DC) up -d --wait php database rabbitmq client
+	$(DC) up -d --wait php database rabbitmq redis client
 
 down: ## Stop the stack
 	$(DC) down --remove-orphans
@@ -39,8 +39,8 @@ install: ## Install PHP dependencies
 migrate: ## Run database migrations
 	$(CONSOLE) doctrine:migrations:migrate --no-interaction
 
-client-app: ## Create a client app: make client-app name=acme
-	$(CONSOLE) app:client-app:create $(name)
+client-app: ## Create a client app: make client-app name=acme [args=--require-signing]
+	$(CONSOLE) app:client-app:create $(name) $(args)
 
 failed: ## Dead-letter queue: messages whose handler kept failing
 	$(CONSOLE) messenger:failed:show
@@ -53,6 +53,9 @@ recover: ## Recover stuck deliveries now (also runs every minute)
 
 partitions: ## Show delivery-log partition changes without applying them
 	$(CONSOLE) app:deliveries:partitions --dry-run
+
+encryption-key: ## Generate an APP_ENCRYPTION_KEY (32 random bytes, base64)
+	@php -r 'echo base64_encode(random_bytes(32)), PHP_EOL;'
 
 vapid: ## Generate a VAPID key pair for Web Push
 	docker run --rm $(NODE_IMAGE) npx --yes web-push generate-vapid-keys
@@ -80,4 +83,4 @@ cs-fix: ## Fix coding style
 
 qa: cs stan deptrac test ## Everything CI runs
 
-.PHONY: help up down logs logs-workers scale sh install migrate client-app failed failed-retry recover partitions vapid test-db test stan deptrac cs cs-fix qa
+.PHONY: help up down logs logs-workers scale sh install migrate client-app failed failed-retry recover partitions encryption-key vapid test-db test stan deptrac cs cs-fix qa

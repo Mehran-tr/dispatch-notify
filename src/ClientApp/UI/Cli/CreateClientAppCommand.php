@@ -11,6 +11,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
@@ -24,7 +25,9 @@ final class CreateClientAppCommand extends Command
 
     protected function configure(): void
     {
-        $this->addArgument('name', InputArgument::REQUIRED, 'Human-readable name, e.g. "acme-delivery"');
+        $this
+            ->addArgument('name', InputArgument::REQUIRED, 'Human-readable name, e.g. "acme-delivery"')
+            ->addOption('require-signing', null, InputOption::VALUE_NONE, 'Reject requests without a valid HMAC signature (server-to-server clients)');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -33,15 +36,18 @@ final class CreateClientAppCommand extends Command
         $name = $input->getArgument('name');
         \assert(\is_string($name));
 
-        $created = $this->commandBus->dispatch(new CreateClientApp($name));
+        $created = $this->commandBus->dispatch(new CreateClientApp($name, (bool) $input->getOption('require-signing')));
         \assert($created instanceof CreatedClientApp);
 
         $io->success(\sprintf('Client app "%s" created.', $created->name));
         $io->definitionList(
             ['ID' => $created->id],
             ['API key' => $created->plainApiKey],
+            ['Signing secret' => $created->plainSigningSecret],
+            ['Signed requests' => $created->requireSignedRequests ? 'required' : 'optional'],
+            ['VAPID public key' => $created->vapidPublicKey],
         );
-        $io->warning('Store the API key now. Only its hash is kept, so it cannot be shown again.');
+        $io->warning('Store the API key and signing secret now: they cannot be shown again.');
 
         return Command::SUCCESS;
     }

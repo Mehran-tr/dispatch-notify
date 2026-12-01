@@ -52,7 +52,7 @@ final readonly class DoctrineSubscriptionRepository implements SubscriptionRepos
             ->where('s.clientAppId = :clientAppId')
             ->andWhere('s.userId = :userId')
             ->andWhere('s.status = :status')
-            ->orderBy('s.lastSeenAt', 'ASC')
+            ->orderBy('s.lastSeenAt', \SortDirection::Ascending)
             ->setParameter('clientAppId', $clientAppId->toString())
             ->setParameter('userId', $userId->toString())
             ->setParameter('status', SubscriptionStatus::Active->value)

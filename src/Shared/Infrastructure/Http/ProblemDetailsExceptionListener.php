@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Shared\Infrastructure\Http;
 
+use App\Shared\Domain\Exception\Conflict;
 use App\Shared\Domain\Exception\DomainException;
 use App\Shared\Domain\Exception\NotFound;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
@@ -69,6 +70,7 @@ final readonly class ProblemDetailsExceptionListener
 
         return match (true) {
             $e instanceof NotFound => [Response::HTTP_NOT_FOUND, 'Not found', $e->getMessage(), []],
+            $e instanceof Conflict => [Response::HTTP_CONFLICT, 'Conflict', $e->getMessage(), []],
             $e instanceof DomainException => [Response::HTTP_UNPROCESSABLE_ENTITY, 'Invalid request', $e->getMessage(), []],
             // Two concurrent registrations of the same endpoint: safe for the client to retry.
             $e instanceof UniqueConstraintViolationException => [Response::HTTP_CONFLICT, 'Conflict', 'Concurrent modification, please retry.', []],

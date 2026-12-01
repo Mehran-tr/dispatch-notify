@@ -9,11 +9,21 @@ use App\Shared\Domain\Exception\InvalidValue;
 
 /**
  * A tenant: an application that sends notifications through this service.
- * Per-app provider credentials (VAPID keys, FCM service account) will be attached here in v0.2+.
+ *
+ * Secrets the service must be able to *use* (HMAC signing secret, VAPID private key) are stored
+ * encrypted; the API key, which only needs to be *checked*, is stored as a hash. The domain only
+ * ever sees ciphertext: encryption is an Application port (SecretCipher).
+ *
+ * Not final: Doctrine may need to proxy it.
  */
 class ClientApp
 {
     public const int NAME_MAX_LENGTH = 100;
+
+    private ?string $encryptedSigningSecret = null;
+    private bool $requireSignedRequests = false;
+    private ?string $vapidPublicKey = null;
+    private ?string $encryptedVapidPrivateKey = null;
 
     private function __construct(
         private ClientAppId $id,
@@ -23,14 +33,26 @@ class ClientApp
     ) {
     }
 
-    public static function register(ClientAppId $id, string $name, ApiKey $apiKey, \DateTimeImmutable $now): self
-    {
+    public static function register(
+        ClientAppId $id,
+        string $name,
+        ApiKey $apiKey,
+        ClientAppCredentials $credentials,
+        bool $requireSignedRequests,
+        \DateTimeImmutable $now,
+    ): self {
         $name = trim($name);
         if ('' === $name || mb_strlen($name) > self::NAME_MAX_LENGTH) {
             throw InvalidValue::because(\sprintf('Client app name must be 1-%d characters long.', self::NAME_MAX_LENGTH));
         }
 
-        return new self($id, $name, $apiKey->hash(), $now);
+        $app = new self($id, $name, $apiKey->hash(), $now);
+        $app->encryptedSigningSecret = $credentials->encryptedSigningSecret;
+        $app->vapidPublicKey = $credentials->vapidPublicKey;
+        $app->encryptedVapidPrivateKey = $credentials->encryptedVapidPrivateKey;
+        $app->requireSignedRequests = $requireSignedRequests;
+
+        return $app;
     }
 
     public function id(): ClientAppId
@@ -51,5 +73,26 @@ class ClientApp
     public function apiKeyHash(): string
     {
         return $this->apiKeyHash;
+    }
+
+    public function encryptedSigningSecret(): ?string
+    {
+        return $this->encryptedSigningSecret;
+    }
+
+    /** Apps created before v0.4 have no signing secret and cannot require signatures. */
+    public function requiresSignedRequests(): bool
+    {
+        return $this->requireSignedRequests && null !== $this->encryptedSigningSecret;
+    }
+
+    public function vapidPublicKey(): ?string
+    {
+        return $this->vapidPublicKey;
+    }
+
+    public function encryptedVapidPrivateKey(): ?string
+    {
+        return $this->encryptedVapidPrivateKey;
     }
 }

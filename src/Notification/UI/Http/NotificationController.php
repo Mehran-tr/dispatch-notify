@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Notification\UI\Http;
 
+use App\Notification\Application\CancelNotification\CancelNotification;
 use App\Notification\Application\GetNotification\GetNotification;
 use App\Notification\Application\GetNotification\NotificationDetails;
 use App\Notification\Application\SendNotification\AcceptedNotification;
@@ -59,6 +60,7 @@ final readonly class NotificationController
             urgency: $payload->urgency,
             idempotencyKey: $request->headers->get(self::IDEMPOTENCY_HEADER),
             category: $payload->category,
+            sendAt: $payload->sendAt,
         ));
         \assert($accepted instanceof AcceptedNotification);
 
@@ -77,5 +79,14 @@ final readonly class NotificationController
         \assert($details instanceof NotificationDetails);
 
         return new JsonResponse($details);
+    }
+
+    /** Withdraws a notification that has not gone out yet (scheduled or deferred). 409 once dispatched. */
+    #[Route('/{id}', name: 'v1_notifications_cancel', methods: ['DELETE'])]
+    public function cancel(#[CurrentUser] ClientAppUser $client, string $id): Response
+    {
+        $this->commandBus->dispatch(new CancelNotification($client->clientAppId->toString(), $id));
+
+        return new Response(status: Response::HTTP_NO_CONTENT);
     }
 }

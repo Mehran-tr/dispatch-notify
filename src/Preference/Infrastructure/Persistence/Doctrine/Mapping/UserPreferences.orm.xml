@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<doctrine-mapping xmlns="http://doctrine-project.org/schemas/orm/doctrine-mapping"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://doctrine-project.org/schemas/orm/doctrine-mapping
+                                      https://www.doctrine-project.org/schemas/orm/doctrine-mapping.xsd">
+
+    <entity name="App\Preference\Domain\UserPreferences" table="user_preferences">
+        <unique-constraints>
+            <unique-constraint name="uniq_user_preferences_app_user" columns="client_app_id,user_id"/>
+        </unique-constraints>
+
+        <id name="id" type="preferences_id" column="id"/>
+
+        <field name="clientAppId" column="client_app_id" type="client_app_id"/>
+        <field name="userId" column="user_id" type="user_id" length="191"/>
+        <field name="timezone" type="string" length="64"/>
+        <field name="quietStart" column="quiet_start" type="string" length="5" nullable="true"/>
+        <field name="quietEnd" column="quiet_end" type="string" length="5" nullable="true"/>
+        <field name="mutedTypes" column="muted_types" type="json">
+            <options><option name="jsonb">true</option></options>
+        </field>
+        <field name="mutedCategories" column="muted_categories" type="json">
+            <options><option name="jsonb">true</option></options>
+        </field>
+        <field name="updatedAt" column="updated_at" type="datetimetz_immutable"/>
+    </entity>
+</doctrine-mapping>

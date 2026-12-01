@@ -20,6 +20,8 @@ final readonly class SendNotification
         public ?string $urgency = null,
         public ?string $idempotencyKey = null,
         public ?string $category = null,
+        /** ISO-8601; null or past = send now */
+        public ?string $sendAt = null,
     ) {
     }
 }

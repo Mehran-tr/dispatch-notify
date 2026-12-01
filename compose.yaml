@@ -1,5 +1,4 @@
-# Local development stack: API, two worker pools, PostgreSQL, RabbitMQ, demo client.
-# Redis joins in v0.4 (rate limits, quiet hours).
+# Local development stack: API, two worker pools, PostgreSQL, RabbitMQ, Redis, demo client.
 
 # Every image can be overridden for a registry mirror: copy .env.docker.dist to .env.docker.
 x-app: &app
@@ -13,12 +12,15 @@ x-app: &app
     DATABASE_URL: postgresql://app:app@database:5432/dispatch_notify?serverVersion=17&charset=utf8
     MESSENGER_DELIVERIES_DSN: amqp://app:app@rabbitmq:5672/%2f/deliveries
     MESSENGER_BULK_DELIVERIES_DSN: amqp://app:app@rabbitmq:5672/%2f/deliveries_bulk
+    REDIS_URL: redis://redis:6379
   volumes:
     - ./:/app
   depends_on:
     database:
       condition: service_healthy
     rabbitmq:
+      condition: service_healthy
+    redis:
       condition: service_healthy
 
 services:
@@ -87,6 +89,16 @@ services:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
       timeout: 5s
+      retries: 10
+
+  # Rate-limit counters and replay guard. Ephemeral by design: losing it only resets windows.
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-ttl"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
       retries: 10
 
   client:

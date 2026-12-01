@@ -1,0 +1,16 @@
+framework:
+  rate_limiter:
+    # Whole-API budget per client app (ClientAppRateLimitListener).
+    api_per_client_app:
+      policy: sliding_window
+      limit: '%env(int:API_RATE_LIMIT_PER_MINUTE)%'
+      interval: '1 minute'
+      cache_pool: cache.rate_limiter
+      lock_factory: null
+    # Campaign notifications per user per day (FrequencyCap). Transactional is never capped.
+    bulk_per_user:
+      policy: fixed_window
+      limit: '%env(int:BULK_PER_USER_PER_DAY)%'
+      interval: '1 day'
+      cache_pool: cache.rate_limiter
+      lock_factory: null

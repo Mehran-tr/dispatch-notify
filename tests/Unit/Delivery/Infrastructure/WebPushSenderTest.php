@@ -9,7 +9,9 @@ use App\Delivery\Domain\FailureKind;
 use App\Delivery\Infrastructure\Channel\WebPush\GatewayResponse;
 use App\Delivery\Infrastructure\Channel\WebPush\WebPushSender;
 use App\Tests\Support\FakeWebPushGateway;
+use App\Tests\Support\FixedVapidKeyGenerator;
 use App\Tests\Support\PushFixtures;
+use App\Tests\Support\StubVapidKeyProvider;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -52,7 +54,7 @@ final class WebPushSenderTest extends TestCase
 
     public function testOnlyHandlesWebPush(): void
     {
-        $sender = new WebPushSender(new FakeWebPushGateway());
+        $sender = new WebPushSender(new FakeWebPushGateway(), new StubVapidKeyProvider());
 
         self::assertTrue($sender->supports('web_push'));
         self::assertFalse($sender->supports('fcm'));
@@ -61,9 +63,32 @@ final class WebPushSenderTest extends TestCase
     public function testMissingKeysFailWithoutCallingThePushService(): void
     {
         $gateway = new FakeWebPushGateway();
-        $result = (new WebPushSender($gateway))->send(new PushMessage('web_push', PushFixtures::endpoint(), null, '{}', 60, 'normal', null));
+        $result = (new WebPushSender($gateway, new StubVapidKeyProvider()))->send($this->message(credentials: null));
 
         self::assertSame(FailureKind::Permanent, $result->failure);
         self::assertSame([], $gateway->sent);
+    }
+
+    public function testSignsWithTheClientAppsVapidKeys(): void
+    {
+        $gateway = new FakeWebPushGateway();
+        (new WebPushSender($gateway, new StubVapidKeyProvider()))->send($this->message());
+
+        self::assertSame(FixedVapidKeyGenerator::PUBLIC_KEY, $gateway->sent[0]->vapid->publicKey);
+    }
+
+    public function testAppWithoutVapidKeysFailsPermanently(): void
+    {
+        $gateway = new FakeWebPushGateway();
+        $result = (new WebPushSender($gateway, new StubVapidKeyProvider(configured: false)))->send($this->message());
+
+        self::assertSame(FailureKind::Permanent, $result->failure);
+        self::assertSame([], $gateway->sent);
+    }
+
+    /** @param array<string, string>|null $credentials */
+    private function message(?array $credentials = ['p256dh' => PushFixtures::P256DH, 'auth' => PushFixtures::AUTH]): PushMessage
+    {
+        return new PushMessage('web_push', PushFixtures::endpoint(), $credentials, '{}', 60, 'normal', null, '0192f0c1-0000-7000-8000-00000000c11e');
     }
 }

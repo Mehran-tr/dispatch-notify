@@ -6,9 +6,10 @@ notify a user; the service handles devices, fan-out, delivery, and per-device ou
 Designed for **1M users** (≈1.5M devices), built as a **modular monolith** with **hexagonal
 architecture** inside each module, and with architecture rules enforced in CI.
 
-> Status: **v0.3**. Intake with `Idempotency-Key`, transactional outbox, RabbitMQ, fan-out,
-> Web Push delivery, **retries with backoff and jitter, crash recovery, dead-token cleanup,
-> transactional/bulk lanes and a partitioned delivery log**. See the [roadmap](#roadmap).
+> Status: **v0.4**. Intake with `Idempotency-Key`, transactional outbox, RabbitMQ, fan-out,
+> Web Push delivery, retries and crash recovery, dead-token cleanup, delivery lanes, partitioned
+> log, plus **user preferences and quiet hours, scheduling and cancellation, frequency caps,
+> HMAC request signing, per-tenant VAPID keys and Redis rate limits**. See the [roadmap](#roadmap).
 
 ---
 
@@ -42,6 +43,11 @@ flowchart LR
 | A crashed worker must not lose a delivery | Attempts hold a 5-minute lease; a scheduled job recovers expired leases and lost retry messages |
 | Dead subscriptions must not waste provider calls | 404/410 publishes `DeviceUnreachable` (outbox) and the device is expired; re-registering reactivates it |
 | A 1.5M-device campaign must not delay an OTP | `category: bulk` uses its own queue, and workers drain the transactional queue first |
+| Users decide what they get, and when | Mute types/categories, quiet hours in their own time zone (`high` urgency bypasses), evaluated when the notification is due ([ADR-0008](docs/adr/0008-preferences-scheduling-and-frequency-caps.md)) |
+| "Send at 09:00", and "never mind" | `sendAt` (≤ 30 days) waits in the outbox; `DELETE` cancels until fan-out |
+| No campaign spam | Bulk frequency cap per user per day (Redis); transactional never capped |
+| A leaked API key must not be enough | HMAC request signing with replay guard; mandatory per app ([ADR-0009](docs/adr/0009-tenant-security.md)) |
+| Tenants must not affect each other | Own VAPID keys per app (encrypted at rest), per-tenant API rate limit |
 | 80M delivery rows per month must not bloat the DB | Monthly partitions keyed on UUIDv7 `notification_id`, so the idempotency index stays enforceable; retention is `DROP TABLE` ([ADR-0007](docs/adr/0007-partitioned-delivery-log.md)) |
 | Adding FCM or APNs later | Implement `ChannelSender`. The adapter is auto-registered and no core code changes |
 | Throughput scales with load | Stateless API plus `worker-deliveries` scaled horizontally (`make scale n=8`) |
@@ -50,11 +56,12 @@ flowchart LR
 
 | Module | Owns | Talks to others via |
 |---|---|---|
-| `ClientApp` | Tenants, API keys, authentication | — |
+| `ClientApp` | Tenants, API keys, request signing, per-app VAPID keys, secrets at rest | publishes `VapidKeyProvider` |
 | `Subscription` | Devices / push addresses per user, expiry of dead devices | publishes `DeviceDirectory`; consumes `DeviceUnreachable` |
-| `Notification` | Intake, idempotency, fan-out, lanes | publishes `NotificationRenderer`; uses `DeviceDirectory`, `DeliveryStatusReader`; emits `DeliverToDevice` |
+| `Notification` | Intake, idempotency, scheduling, cancel, fan-out decisions, frequency cap, lanes | publishes `NotificationRenderer`; uses `DeviceDirectory`, `RecipientPreferences`, `DeliveryStatusReader`; emits `DeliverToDevice` |
 | `Delivery` | Sending, retries, recovery, outcomes, channel adapters, delivery-log partitions | publishes `DeliveryStatusReader`; consumes `DeliverToDevice`; emits `DeviceUnreachable` |
-| `Shared` | IDs, bus/transaction ports, **published contracts**, error handling | — |
+| `Preference` | Mute rules, quiet hours, time zones per user | publishes `RecipientPreferences` |
+| `Shared` | IDs, bus/transaction ports, **published contracts**, error handling, rate limiting | — |
 
 ```
 src/<Module>/
@@ -82,17 +89,16 @@ Requirements: Docker + Docker Compose, `make`. If Docker Hub is not reachable fr
 copy `.env.docker.dist` to `.env.docker` and point the image names at your registry mirror.
 
 ```bash
-make up                         # API :8080, worker-outbox, worker-deliveries, PostgreSQL, RabbitMQ (:15672), client :5173
-make client-app name=demo       # prints the API key once
-make vapid                      # prints a VAPID key pair
+make up                         # API :8080, workers, PostgreSQL, RabbitMQ (:15672), Redis, client :5173
+make client-app name=demo       # prints the API key, signing secret and VAPID public key once
 ```
 
-1. Put **both** VAPID keys into `.env.local` (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, plus a real
-   `VAPID_SUBJECT`), then run `docker compose restart worker-deliveries`.
+1. Each client app gets its own VAPID key pair, so there's nothing to configure for Web Push. Set a
+   real `VAPID_SUBJECT` (`mailto:you@example.com`) in `.env.local`. For production, also set
+   `APP_ENCRYPTION_KEY` (`make encryption-key`).
 
    Behind a proxy? See [Docker behind a proxy](docs/docker-behind-proxy.md).
-2. `cp client/.env.example client/.env.local`, paste the API key and the VAPID **public** key, then run
-   `docker compose restart client`.
+2. `cp client/.env.example client/.env.local`, paste the API key, then run `docker compose restart client`.
 3. Open http://localhost:5173, click **Enable notifications**, then **Send test push**.
 
 ## API
@@ -105,7 +111,10 @@ All `/v1` endpoints require `X-Api-Key`. Errors use [RFC 9457](https://www.rfc-e
 | `POST` | `/v1/notifications` | Notify a user on all their devices. Returns `202` with a `Location` header |
 | `GET` | `/v1/notifications/{id}` | Status, summary and per-device delivery outcomes |
 | `POST` | `/v1/subscriptions` | Register or renew a device. Returns `201` if new, `200` if renewed |
+| `DELETE` | `/v1/notifications/{id}` | Cancel a scheduled or deferred notification. Returns `204`, or `409` once dispatched |
 | `DELETE` | `/v1/subscriptions/{id}` | Revoke a device. Returns `204` |
+| `GET` / `PUT` | `/v1/users/{userId}/preferences` | Time zone, quiet hours, muted types and categories |
+| `GET` | `/v1/web-push/public-key` | The app's VAPID public key (`applicationServerKey`) |
 | `GET` | `/v1/users/{userId}/subscriptions` | Active devices of a user |
 | `GET` | `/health` | Readiness probe |
 
@@ -154,8 +163,37 @@ curl -s http://localhost:8080/v1/notifications/0193... -H "X-Api-Key: $API_KEY"
 | `data` | Flat map of scalars, ≤ 20 keys |
 | `ttl` | Seconds, `0` to `2419200`. Default `86400`. Not sent after expiry |
 | `urgency` | `very-low`, `low`, `normal` or `high` (RFC 8030) |
-| `category` | `transactional` (default) or `bulk`: selects the delivery lane |
+| `category` | `transactional` (default) or `bulk`: selects the delivery lane; bulk is frequency-capped |
+| `sendAt` | ISO-8601 with offset, ≤ 30 days ahead. The TTL counts from here |
 | Whole payload | ≤ 3 KB, so it fits the 4 KB Web Push limit after encryption |
+
+### Preferences
+
+```bash
+curl -X PUT http://localhost:8080/v1/users/user-42/preferences -H "X-Api-Key: $API_KEY" \
+  -H "Content-Type: application/json" -d '{
+    "timezone": "Europe/Berlin",
+    "quietHours": { "start": "22:00", "end": "07:00" },
+    "mutedTypes": ["promo.weekly"],
+    "mutedCategories": ["bulk"]
+  }'
+```
+
+During quiet hours, notifications are **deferred** until the window ends. `urgency: high` goes
+through. Muted ones are **suppressed**. Both show up in `GET /v1/notifications/{id}` as
+`status`, `deferredUntil` and `suppressionReason`.
+
+### Signed requests
+
+Apps created with `make client-app name=acme args=--require-signing` must sign every request:
+
+```
+X-Signature-Timestamp: <unix seconds>
+X-Signature: v1=<hex HMAC-SHA256(signingSecret, timestamp + "\n" + METHOD + "\n" + /path?query + "\n" + hex(SHA256(body)))>
+```
+
+The timestamp must be within ±5 minutes, and each signature is accepted once. Every `/v1` response
+carries `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`.
 
 ## Quality gates
 
@@ -186,7 +224,7 @@ make qa        # php-cs-fixer, PHPStan (level max), Deptrac, PHPUnit
 - [x] **v0.1**: skeleton, Docker, CI, tenants + API keys, subscription API, demo PWA
 - [x] **v0.2**: notification intake (`Idempotency-Key`), transactional outbox, RabbitMQ, fan-out, Web Push sender
 - [x] **v0.3**: result-based retries with backoff + jitter, DLQ, dead-token cleanup, crash recovery, transactional vs bulk lanes, partitioned delivery log
-- [ ] **v0.4**: user preferences, quiet hours, rate limits (Redis), scheduling, HMAC request signing, per-app VAPID keys
+- [x] **v0.4**: user preferences, quiet hours, rate limits (Redis), scheduling and cancel, frequency caps, HMAC request signing, per-app VAPID keys
 - [ ] **v0.5**: concurrent sending (batch handler), Prometheus metrics, Grafana dashboard, k6 load test against 1.5M seeded devices
 - [ ] **v1.0**: FCM sender (proves channel extensibility), final docs
 
@@ -199,6 +237,8 @@ make qa        # php-cs-fixer, PHPStan (level max), Deptrac, PHPUnit
 5. [Web Push via minishlink/web-push behind a channel port](docs/adr/0005-web-push-adapter.md)
 6. [Result-based retries, a recovery job, and dead-token cleanup](docs/adr/0006-retries-recovery-and-token-hygiene.md)
 7. [Delivery log partitioned monthly on UUIDv7 notification IDs](docs/adr/0007-partitioned-delivery-log.md)
+8. [Recipient preferences, scheduling and frequency caps are decided at fan-out](docs/adr/0008-preferences-scheduling-and-frequency-caps.md)
+9. [Tenant security: request signing, per-app VAPID keys, encryption at rest, rate limits](docs/adr/0009-tenant-security.md)
 
 ## License
 

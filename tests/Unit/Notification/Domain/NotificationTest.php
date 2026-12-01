@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Unit\Notification\Domain;
 
 use App\Notification\Domain\Content;
+use App\Notification\Domain\Exception\NotificationNotCancellable;
 use App\Notification\Domain\Notification;
 use App\Notification\Domain\NotificationId;
 use App\Notification\Domain\NotificationStatus;
@@ -53,6 +54,52 @@ final class NotificationTest extends TestCase
         self::assertSame('/orders/42', $payload['url']);
     }
 
+    public function testFutureSendAtSchedulesAndMovesTheExpiry(): void
+    {
+        $sendAt = $this->now->modify('+2 hours');
+        $n = $this->notification(ttl: 600, sendAt: $sendAt);
+
+        self::assertSame(NotificationStatus::Scheduled, $n->status());
+        self::assertEquals($sendAt, $n->notBefore());
+        self::assertEquals($sendAt->modify('+600 seconds'), $n->expiresAt());
+    }
+
+    public function testPastSendAtMeansNow(): void
+    {
+        self::assertSame(NotificationStatus::Accepted, $this->notification(sendAt: $this->now->modify('-1 minute'))->status());
+    }
+
+    public function testCannotScheduleMoreThan30DaysAhead(): void
+    {
+        $this->expectException(InvalidValue::class);
+        $this->notification(sendAt: $this->now->modify('+31 days'));
+    }
+
+    public function testPendingNotificationCanBeCancelledOnlyBeforeFanOut(): void
+    {
+        $scheduled = $this->notification(sendAt: $this->now->modify('+1 hour'));
+        $scheduled->cancel($this->now);
+        $scheduled->cancel($this->now); // idempotent
+        self::assertSame(NotificationStatus::Cancelled, $scheduled->status());
+        self::assertFalse($scheduled->markDispatched(1, $this->now), 'a cancelled notification never goes out');
+
+        $sent = $this->notification();
+        $sent->markDispatched(1, $this->now);
+        $this->expectException(NotificationNotCancellable::class);
+        $sent->cancel($this->now);
+    }
+
+    public function testDeferredNotificationKeepsItsQuietHoursEnd(): void
+    {
+        $n = $this->notification();
+        $n->defer($this->now->modify('+8 hours'));
+
+        self::assertSame(NotificationStatus::Deferred, $n->status());
+        self::assertEquals($this->now->modify('+8 hours'), $n->notBefore());
+        self::assertTrue($n->markDispatched(1, $this->now->modify('+8 hours')));
+        self::assertNull($n->deferredUntil());
+    }
+
     public function testRejectsInvalidType(): void
     {
         $this->expectException(InvalidValue::class);
@@ -77,7 +124,7 @@ final class NotificationTest extends TestCase
         $this->notification(content: Content::create('t', 'b', null, null, $data));
     }
 
-    private function notification(string $type = 'order.shipped', int $ttl = 3600, ?Content $content = null): Notification
+    private function notification(string $type = 'order.shipped', int $ttl = 3600, ?Content $content = null, ?\DateTimeImmutable $sendAt = null): Notification
     {
         return Notification::accept(
             NotificationId::generate(),
@@ -90,6 +137,7 @@ final class NotificationTest extends TestCase
             null,
             str_repeat('a', 64),
             $this->now,
+            sendAt: $sendAt,
         );
     }
 }

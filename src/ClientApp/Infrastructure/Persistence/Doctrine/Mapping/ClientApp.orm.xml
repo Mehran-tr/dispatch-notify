@@ -14,5 +14,10 @@
         <field name="name" type="string" length="100"/>
         <field name="apiKeyHash" column="api_key_hash" type="string" length="64"/>
         <field name="createdAt" column="created_at" type="datetimetz_immutable"/>
+        <!-- Ciphertext (SodiumSecretCipher). Null for apps created before v0.4. -->
+        <field name="encryptedSigningSecret" column="signing_secret" type="text" nullable="true"/>
+        <field name="requireSignedRequests" column="require_signed_requests" type="boolean"/>
+        <field name="vapidPublicKey" column="vapid_public_key" type="string" length="100" nullable="true"/>
+        <field name="encryptedVapidPrivateKey" column="vapid_private_key" type="text" nullable="true"/>
     </entity>
 </doctrine-mapping>
