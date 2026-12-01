@@ -102,3 +102,9 @@ export function sendTestNotification(userId: string): Promise<{ id: string }> {
 export function getNotification(id: string): Promise<NotificationDetails> {
   return request('GET', `/v1/notifications/${encodeURIComponent(id)}`)
 }
+
+/** Each client app has its own VAPID key pair (v0.4); the browser subscribes with its public key. */
+export async function getVapidPublicKey(): Promise<string> {
+  const { publicKey } = await request<{ publicKey: string }>('GET', '/v1/web-push/public-key')
+  return publicKey
+}

@@ -46,12 +46,27 @@ services:
   App\Shared\Application\Contract\DeviceDirectory: '@App\Subscription\Infrastructure\Contract\RepositoryDeviceDirectory'
   App\Shared\Application\Contract\DeliveryStatusReader: '@App\Delivery\Infrastructure\Contract\RepositoryDeliveryStatusReader'
   App\Shared\Application\Contract\NotificationRenderer: '@App\Notification\Infrastructure\Contract\RepositoryNotificationRenderer'
+  App\Shared\Application\Contract\RecipientPreferences: '@App\Preference\Infrastructure\Contract\RepositoryRecipientPreferences'
+  App\Shared\Application\Contract\VapidKeyProvider: '@App\ClientApp\Infrastructure\Contract\RepositoryVapidKeyProvider'
+
+  # Module ports
+  App\ClientApp\Application\Port\SecretCipher: '@App\ClientApp\Infrastructure\Crypto\SodiumSecretCipher'
+  App\ClientApp\Application\Port\VapidKeyGenerator: '@App\ClientApp\Infrastructure\Crypto\MinishlinkVapidKeyGenerator'
+  App\Notification\Application\Port\FrequencyCap: '@App\Notification\Infrastructure\RateLimit\RateLimiterFrequencyCap'
+
+  App\Shared\Infrastructure\Http\ClientAppRateLimitListener:
+    arguments:
+      $apiPerClientAppLimiter: '@limiter.api_per_client_app'
+  App\Notification\Infrastructure\RateLimit\RateLimiterFrequencyCap:
+    arguments:
+      $bulkPerUserLimiter: '@limiter.bulk_per_user'
 
   # Repositories
   App\ClientApp\Domain\ClientAppRepository: '@App\ClientApp\Infrastructure\Persistence\Doctrine\DoctrineClientAppRepository'
   App\Subscription\Domain\SubscriptionRepository: '@App\Subscription\Infrastructure\Persistence\Doctrine\DoctrineSubscriptionRepository'
   App\Notification\Domain\NotificationRepository: '@App\Notification\Infrastructure\Persistence\Doctrine\DoctrineNotificationRepository'
   App\Delivery\Domain\DeliveryRepository: '@App\Delivery\Infrastructure\Persistence\Doctrine\DoctrineDeliveryRepository'
+  App\Preference\Domain\UserPreferencesRepository: '@App\Preference\Infrastructure\Persistence\Doctrine\DoctrineUserPreferencesRepository'
 
   # Third-party seams
   App\Delivery\Infrastructure\Channel\WebPush\WebPushGateway: '@App\Delivery\Infrastructure\Channel\WebPush\MinishlinkWebPushGateway'
@@ -61,3 +76,11 @@ when@test:
     # A fake push service: endpoints ending in /gone answer 410, /flaky 503, /slow no response.
     App\Tests\Support\FakeWebPushGateway: ~
     App\Delivery\Infrastructure\Channel\WebPush\WebPushGateway: '@App\Tests\Support\FakeWebPushGateway'
+    # sync:// ignores delays; hold delayed messages (schedules, quiet hours, retries) instead.
+    App\Tests\Support\HoldDelayedMessagesPublisher:
+      decorates: App\Shared\Infrastructure\Bus\MessengerMessagePublisher
+      arguments: ['@.inner']
+      public: true
+    # Real P-256 key generation is slow-ish and needs the library; tests use fixed keys.
+    App\Tests\Support\FixedVapidKeyGenerator: ~
+    App\ClientApp\Application\Port\VapidKeyGenerator: '@App\Tests\Support\FixedVapidKeyGenerator'

@@ -57,7 +57,7 @@ final class NotificationApiTest extends ApiTestCase
         self::assertSame(1, $this->json()['deviceCount']);
     }
 
-    public function testTransientFailuresAreRetriedUntilTheBudgetIsSpent(): void
+    public function testTransientFailureIsScheduledForRetry(): void
     {
         $app = $this->createClientApp();
         $this->registerDevice($app->plainApiKey, 'flaky');
@@ -66,14 +66,14 @@ final class NotificationApiTest extends ApiTestCase
         $id = $this->json()['id'];
         \assert(\is_string($id));
 
-        // sync:// ignores delays, so all retries already ran inside the POST.
+        // The delayed retry message is held by HoldDelayedMessagesPublisher (the full retry loop is unit-tested).
         $this->api('GET', '/v1/notifications/'.$id, $app->plainApiKey);
         $deliveries = $this->json()['deliveries'];
         self::assertIsArray($deliveries);
         self::assertIsArray($deliveries[0]);
-        self::assertSame('failed', $deliveries[0]['status']);
+        self::assertSame('retrying', $deliveries[0]['status']);
         self::assertSame('transient', $deliveries[0]['failureKind']);
-        self::assertSame(5, $deliveries[0]['attempts']);
+        self::assertSame(1, $deliveries[0]['attempts']);
         self::assertSame(503, $deliveries[0]['providerStatus']);
     }
 

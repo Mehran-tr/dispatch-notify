@@ -16,6 +16,7 @@ RUN install-php-extensions \
         intl \
         opcache \
         pdo_pgsql \
+        redis \
         zip
 
 COPY --from=composer /usr/bin/composer /usr/bin/composer

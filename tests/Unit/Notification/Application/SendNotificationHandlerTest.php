@@ -94,13 +94,27 @@ final class SendNotificationHandlerTest extends TestCase
         ($this->handler)($this->command(key: 'k1', category: 'bulk'));
     }
 
+    public function testScheduledNotificationWaitsInTheOutbox(): void
+    {
+        $accepted = ($this->handler)($this->command(sendAt: '2026-11-24T12:00:00+00:00'));
+
+        self::assertSame('scheduled', $this->notifications->get(NotificationId::fromString($accepted->notificationId))?->status()->value);
+        self::assertSame([7200], $this->publisher->delays);
+    }
+
+    public function testRejectsMalformedSendAt(): void
+    {
+        $this->expectException(InvalidValue::class);
+        ($this->handler)($this->command(sendAt: 'tomorrow at nine'));
+    }
+
     public function testRejectsUnknownUrgency(): void
     {
         $this->expectException(InvalidValue::class);
         ($this->handler)($this->command(urgency: 'asap'));
     }
 
-    private function command(?string $key = null, string $title = 'Your order is on its way', ?int $ttl = null, ?string $urgency = null, ?string $clientAppId = null, ?string $category = null): SendNotification
+    private function command(?string $key = null, string $title = 'Your order is on its way', ?int $ttl = null, ?string $urgency = null, ?string $clientAppId = null, ?string $category = null, ?string $sendAt = null): SendNotification
     {
         return new SendNotification(
             clientAppId: $clientAppId ?? $this->clientAppId,
@@ -115,6 +129,7 @@ final class SendNotificationHandlerTest extends TestCase
             urgency: $urgency,
             idempotencyKey: $key,
             category: $category,
+            sendAt: $sendAt,
         );
     }
 }

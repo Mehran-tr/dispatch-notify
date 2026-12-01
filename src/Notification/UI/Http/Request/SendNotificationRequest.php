@@ -39,6 +39,8 @@ final readonly class SendNotificationRequest
         public ?string $urgency = null,
         #[Assert\Choice(callback: [Category::class, 'values'])]
         public ?string $category = null,
+        #[Assert\DateTime(format: \DATE_ATOM, message: 'sendAt must be ISO-8601 with offset, e.g. 2026-12-01T09:00:00+01:00.')]
+        public ?string $sendAt = null,
     ) {
     }
 }

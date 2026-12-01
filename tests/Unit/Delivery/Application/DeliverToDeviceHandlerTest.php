@@ -18,6 +18,7 @@ use App\Tests\Support\InlineTransactionManager;
 use App\Tests\Support\InMemoryDeliveryRepository;
 use App\Tests\Support\SpyMessagePublisher;
 use App\Tests\Support\StubDeviceDirectory;
+use App\Tests\Support\StubVapidKeyProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\Clock\MockClock;
@@ -45,7 +46,7 @@ final class DeliverToDeviceHandlerTest extends TestCase
         $this->handler = new DeliverToDeviceHandler(
             $this->deliveries,
             $this->devices,
-            new ChannelSenderRegistry([new WebPushSender($this->pushService)]),
+            new ChannelSenderRegistry([new WebPushSender($this->pushService, new StubVapidKeyProvider())]),
             new InlineTransactionManager(),
             $this->publisher,
             new RetryPolicy(maxAttempts: 3, baseDelaySeconds: 2, maxDelaySeconds: 60, random: static fn (int $max): int => $max),

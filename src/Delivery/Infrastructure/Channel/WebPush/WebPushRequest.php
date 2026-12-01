@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Delivery\Infrastructure\Channel\WebPush;
 
+use App\Shared\Application\Contract\VapidKeys;
+
 final readonly class WebPushRequest
 {
     public function __construct(
@@ -14,6 +16,7 @@ final readonly class WebPushRequest
         public int $ttlSeconds,
         public string $urgency,
         public ?string $topic,
+        public VapidKeys $vapid,
     ) {
     }
 }

@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import {
   ApiError,
   getNotification,
+  getVapidPublicKey,
   listSubscriptions,
   registerWebPush,
   revokeSubscription,
@@ -20,7 +21,7 @@ const subscriptionId = ref<string | null>(null)
 const devices = ref<SubscriptionView[]>([])
 const busy = ref(false)
 const error = ref<string | null>(null)
-const configMissing = !import.meta.env.VITE_API_KEY || !import.meta.env.VITE_VAPID_PUBLIC_KEY
+const configMissing = !import.meta.env.VITE_API_KEY
 
 function loadState(): void {
   try {
@@ -65,7 +66,9 @@ const refreshDevices = () =>
 
 const enable = () =>
   run(async () => {
-    const subscription = await subscribe(import.meta.env.VITE_VAPID_PUBLIC_KEY)
+    // The app's own VAPID key from the API; VITE_VAPID_PUBLIC_KEY only as a fallback for old setups.
+    const vapidKey = await getVapidPublicKey().catch(() => import.meta.env.VITE_VAPID_PUBLIC_KEY)
+    const subscription = await subscribe(vapidKey)
     subscriptionId.value = (await registerWebPush(userId.value, subscription)).id
     saveState()
     devices.value = await listSubscriptions(userId.value)
@@ -121,13 +124,13 @@ onMounted(async () => {
       <img src="/icon.svg" alt="" width="40" height="40" />
       <div>
         <h1>Dispatch Notify</h1>
-        <p class="muted">Demo client · v0.2 (subscriptions + Web Push delivery)</p>
+        <p class="muted">Demo client · v0.4</p>
       </div>
     </header>
 
     <p v-if="!supported" class="alert">This browser does not support the Push API.</p>
     <p v-else-if="configMissing" class="alert">
-      Set <code>VITE_API_KEY</code> and <code>VITE_VAPID_PUBLIC_KEY</code> in <code>client/.env.local</code>, then restart the dev server.
+      Set <code>VITE_API_KEY</code> in <code>client/.env.local</code>, then restart the dev server.
     </p>
 
     <section v-if="supported" class="card">

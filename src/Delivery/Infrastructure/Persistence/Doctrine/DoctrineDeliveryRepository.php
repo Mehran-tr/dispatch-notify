@@ -47,7 +47,7 @@ final readonly class DoctrineDeliveryRepository implements DeliveryRepository
             ->from(Delivery::class, 'd')
             ->where('d.status IN (:statuses)')
             ->andWhere('d.dueAt < :dueBefore')
-            ->orderBy('d.dueAt', 'ASC')
+            ->orderBy('d.dueAt', \SortDirection::Ascending)
             ->setParameter('statuses', [DeliveryStatus::Sending->value, DeliveryStatus::Retrying->value])
             ->setParameter('dueBefore', $dueBefore, 'datetimetz_immutable')
             ->setMaxResults($limit)

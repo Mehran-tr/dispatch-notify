@@ -7,6 +7,8 @@ namespace App\Delivery\Infrastructure\Channel\WebPush;
 use App\Delivery\Domain\Channel\ChannelSender;
 use App\Delivery\Domain\Channel\PushMessage;
 use App\Delivery\Domain\Channel\SendResult;
+use App\Shared\Application\Contract\VapidKeyProvider;
+use App\Shared\Domain\ClientAppId;
 
 /** Web Push adapter: maps push-service HTTP responses (RFC 8030) onto SendResult. */
 final readonly class WebPushSender implements ChannelSender
@@ -14,8 +16,10 @@ final readonly class WebPushSender implements ChannelSender
     /** Channel names are part of the public API contract (see Subscription\Domain\Channel). */
     public const string CHANNEL = 'web_push';
 
-    public function __construct(private WebPushGateway $gateway)
-    {
+    public function __construct(
+        private WebPushGateway $gateway,
+        private VapidKeyProvider $vapidKeys,
+    ) {
     }
 
     public function supports(string $channel): bool
@@ -31,6 +35,11 @@ final readonly class WebPushSender implements ChannelSender
             return SendResult::permanentFailure('Subscription is missing its encryption keys.');
         }
 
+        $vapid = $this->vapidKeys->forClientApp(ClientAppId::fromString($message->clientAppId));
+        if (null === $vapid) {
+            return SendResult::permanentFailure('Web Push is not configured for this client app (no VAPID keys).');
+        }
+
         $response = $this->gateway->send(new WebPushRequest(
             $message->address,
             $p256dh,
@@ -39,6 +48,7 @@ final readonly class WebPushSender implements ChannelSender
             $message->ttlSeconds,
             $message->urgency,
             $message->topic,
+            $vapid,
         ));
 
         return self::classify($response);

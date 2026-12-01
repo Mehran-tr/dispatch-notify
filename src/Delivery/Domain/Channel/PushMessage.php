@@ -16,6 +16,8 @@ final readonly class PushMessage
         public int $ttlSeconds,
         public string $urgency,
         public ?string $topic,
+        /** Tenant: selects per-app provider credentials (e.g. VAPID keys) */
+        public string $clientAppId,
     ) {
     }
 }

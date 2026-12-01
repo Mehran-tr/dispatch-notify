@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Delivery\Infrastructure\Channel\WebPush;
 
+use App\Shared\Application\Contract\VapidKeys;
 use Minishlink\WebPush\Subscription;
 use Minishlink\WebPush\WebPush;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -11,21 +12,18 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
 /**
  * minishlink/web-push: RFC 8291 payload encryption (aes128gcm) + RFC 8292 VAPID signing.
  *
- * v0.2 uses one VAPID key pair per deployment (see ADR-0005); per-client-app keys come later.
- * The client is built lazily so the app boots even when VAPID is not configured (e.g. API-only nodes).
+ * One library client per VAPID key pair (i.e. per tenant), kept for the life of the worker so
+ * VAPID JWTs are signed once per push-service audience, not once per message.
  */
 final class MinishlinkWebPushGateway implements WebPushGateway
 {
-    private ?WebPush $client = null;
+    /** Bounded so a worker serving many tenants doesn't grow without limit. */
+    private const int MAX_CLIENTS = 256;
+
+    /** @var array<string, WebPush> keyed by VAPID public key */
+    private array $clients = [];
 
     public function __construct(
-        #[Autowire(env: 'VAPID_SUBJECT')]
-        private readonly string $subject,
-        #[Autowire(env: 'VAPID_PUBLIC_KEY')]
-        private readonly string $publicKey,
-        #[Autowire(env: 'VAPID_PRIVATE_KEY')]
-        #[\SensitiveParameter]
-        private readonly string $privateKey,
         #[Autowire(env: 'int:WEB_PUSH_TIMEOUT_SECONDS')]
         private readonly int $timeoutSeconds = 10,
     ) {
@@ -38,7 +36,7 @@ final class MinishlinkWebPushGateway implements WebPushGateway
             $options['topic'] = $request->topic;
         }
 
-        $report = $this->client()->sendOneNotification(
+        $report = $this->clientFor($request->vapid)->sendOneNotification(
             Subscription::create([
                 'endpoint' => $request->endpoint,
                 'keys' => ['p256dh' => $request->p256dh, 'auth' => $request->auth],
@@ -73,22 +71,23 @@ final class MinishlinkWebPushGateway implements WebPushGateway
         return false === $date ? null : max(0, $date->getTimestamp() - time());
     }
 
-    private function client(): WebPush
+    private function clientFor(VapidKeys $vapid): WebPush
     {
-        if ('' === $this->publicKey || '' === $this->privateKey) {
-            throw new \LogicException('Web Push is not configured: set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY (make vapid).');
+        if (isset($this->clients[$vapid->publicKey])) {
+            return $this->clients[$vapid->publicKey];
         }
 
-        if (null === $this->client) {
-            $this->client = new WebPush(
-                ['VAPID' => ['subject' => $this->subject, 'publicKey' => $this->publicKey, 'privateKey' => $this->privateKey]],
-                [],
-                $this->timeoutSeconds,
-            );
-            // Long-running workers: sign the VAPID JWT once per audience instead of per message.
-            $this->client->setReuseVAPIDHeaders(true);
+        if (\count($this->clients) >= self::MAX_CLIENTS) {
+            array_shift($this->clients);
         }
 
-        return $this->client;
+        $client = new WebPush(
+            ['VAPID' => ['subject' => $vapid->subject, 'publicKey' => $vapid->publicKey, 'privateKey' => $vapid->privateKey]],
+            [],
+            $this->timeoutSeconds,
+        );
+        $client->setReuseVAPIDHeaders(true);
+
+        return $this->clients[$vapid->publicKey] = $client;
     }
 }
