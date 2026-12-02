@@ -115,6 +115,49 @@ services:
     depends_on:
       - php
 
+  # --- Observability (docker compose --profile observability up -d / make observability) ---
+  prometheus:
+    profiles: [observability]
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.1.0}
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      - php
+
+  grafana:
+    profiles: [observability]
+    image: ${GRAFANA_IMAGE:-grafana/grafana:11.4.0}
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/dispatch-notify.json
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+  # --- Load test (make loadtest); see docs/load-testing.md ---
+  k6:
+    profiles: [loadtest]
+    image: ${K6_IMAGE:-grafana/k6:0.56.0}
+    volumes:
+      - ./loadtest/k6:/scripts:ro
+    environment:
+      API_URL: http://php:80
+      API_KEY: ${LOADTEST_API_KEY:-}
+      RATE: ${LOADTEST_RATE:-200}
+      DURATION: ${LOADTEST_DURATION:-5m}
+      USERS: ${LOADTEST_USERS:-1000000}
+      SCENARIO: ${LOADTEST_SCENARIO:-steady}
+    command: ["run", "--summary-export=/tmp/summary.json", "/scripts/notifications.js"]
+    depends_on:
+      - php
+
 volumes:
   db_data:
   caddy_data:

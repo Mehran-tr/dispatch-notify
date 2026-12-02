@@ -17,4 +17,14 @@ interface ChannelSender
     public function supports(string $channel): bool;
 
     public function send(PushMessage $message): SendResult;
+
+    /**
+     * Sends several messages at once, concurrently where the channel allows it. This is where the
+     * throughput comes from: a worker waits for one round-trip per batch instead of one per message.
+     *
+     * @param list<PushMessage> $messages
+     *
+     * @return list<SendResult> one result per message, in the same order
+     */
+    public function sendBatch(array $messages): array;
 }

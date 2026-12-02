@@ -17,6 +17,7 @@ use App\Tests\Support\FakeWebPushGateway;
 use App\Tests\Support\InlineTransactionManager;
 use App\Tests\Support\InMemoryDeliveryRepository;
 use App\Tests\Support\SpyMessagePublisher;
+use App\Tests\Support\SpyMetrics;
 use App\Tests\Support\StubDeviceDirectory;
 use App\Tests\Support\StubVapidKeyProvider;
 use PHPUnit\Framework\TestCase;
@@ -34,6 +35,7 @@ final class DeliverToDeviceHandlerTest extends TestCase
     private FakeWebPushGateway $pushService;
     private SpyMessagePublisher $publisher;
     private MockClock $clock;
+    private SpyMetrics $metrics;
     private DeliverToDeviceHandler $handler;
 
     protected function setUp(): void
@@ -50,6 +52,7 @@ final class DeliverToDeviceHandlerTest extends TestCase
             new InlineTransactionManager(),
             $this->publisher,
             new RetryPolicy(maxAttempts: 3, baseDelaySeconds: 2, maxDelaySeconds: 60, random: static fn (int $max): int => $max),
+            $this->metrics = new SpyMetrics(),
             $this->clock,
             new NullLogger(),
         );
@@ -66,6 +69,45 @@ final class DeliverToDeviceHandlerTest extends TestCase
         self::assertSame(201, $delivery->providerStatus());
         self::assertCount(1, $this->pushService->sent);
         self::assertSame([], $this->publisher->published);
+    }
+
+    public function testBatchGoesToThePushServiceAsOneConcurrentBatch(): void
+    {
+        $devices = ['0192f0c1-0000-7000-8000-000000000011' => 'phone', '0192f0c1-0000-7000-8000-000000000012' => 'gone', '0192f0c1-0000-7000-8000-000000000013' => 'flaky'];
+        foreach ($devices as $id => $endpoint) {
+            $this->devices->add(StubDeviceDirectory::webPushDevice($id, $endpoint));
+        }
+
+        $this->handler->deliverAll(array_map(fn (string $id): DeliverToDevice => $this->message($id), array_keys($devices)));
+
+        self::assertSame([3], $this->pushService->batches, 'one provider round-trip for the whole batch');
+        self::assertSame(DeliveryStatus::Sent, $this->delivery('0192f0c1-0000-7000-8000-000000000011')->status());
+        self::assertSame(FailureKind::Permanent, $this->delivery('0192f0c1-0000-7000-8000-000000000012')->failureKind());
+        self::assertSame(DeliveryStatus::Retrying, $this->delivery('0192f0c1-0000-7000-8000-000000000013')->status());
+        self::assertSame(1, $this->metrics->count('deliveries_total', ['channel' => 'web_push', 'outcome' => 'sent']));
+        self::assertSame(1, $this->metrics->count('deliveries_total', ['channel' => 'web_push', 'outcome' => 'failed_permanent']));
+        self::assertSame(1, $this->metrics->count('deliveries_total', ['channel' => 'web_push', 'outcome' => 'retry']));
+        self::assertSame([3.0], $this->metrics->observations['delivery_batch_size'] ?? null);
+    }
+
+    public function testDuplicateInsideOneBatchIsSentOnce(): void
+    {
+        $this->devices->add(StubDeviceDirectory::webPushDevice(self::DEVICE));
+
+        $this->handler->deliverAll([$this->message(), $this->message()]);
+
+        self::assertCount(1, $this->pushService->sent);
+        self::assertSame(1, $this->metrics->count('deliveries_total', ['channel' => 'web_push', 'outcome' => 'skipped']));
+    }
+
+    public function testBatchWithoutSendableDevicesNeverCallsTheProvider(): void
+    {
+        $this->devices->add(StubDeviceDirectory::webPushDevice(self::DEVICE, active: false));
+
+        $this->handler->deliverAll([$this->message()]);
+
+        self::assertSame([], $this->pushService->batches);
+        self::assertSame(DeliveryStatus::Failed, $this->delivery()->status());
     }
 
     public function testDuplicateMessageIsSentOnlyOnce(): void
@@ -165,12 +207,12 @@ final class DeliverToDeviceHandlerTest extends TestCase
         self::assertSame([], $this->pushService->sent);
     }
 
-    private function message(): DeliverToDevice
+    private function message(string $device = self::DEVICE): DeliverToDevice
     {
         return new DeliverToDevice(
             clientAppId: self::CLIENT_APP,
             notificationId: self::NOTIFICATION,
-            subscriptionId: self::DEVICE,
+            subscriptionId: $device,
             payload: '{"title":"Hi"}',
             ttlSeconds: 3600,
             urgency: 'normal',
@@ -179,9 +221,9 @@ final class DeliverToDeviceHandlerTest extends TestCase
         );
     }
 
-    private function delivery(): Delivery
+    private function delivery(string $device = self::DEVICE): Delivery
     {
-        $delivery = $this->deliveries->byNotificationAndDevice(self::NOTIFICATION, self::DEVICE);
+        $delivery = $this->deliveries->byNotificationAndDevice(self::NOTIFICATION, $device);
         self::assertNotNull($delivery);
 
         return $delivery;

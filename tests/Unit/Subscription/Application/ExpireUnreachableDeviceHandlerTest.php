@@ -15,6 +15,7 @@ use App\Subscription\Domain\WebPushAddress;
 use App\Tests\Support\InlineTransactionManager;
 use App\Tests\Support\InMemorySubscriptionRepository;
 use App\Tests\Support\PushFixtures;
+use App\Tests\Support\SpyMetrics;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 
@@ -23,11 +24,12 @@ final class ExpireUnreachableDeviceHandlerTest extends TestCase
     private InMemorySubscriptionRepository $subscriptions;
     private ExpireUnreachableDeviceHandler $handler;
     private Subscription $subscription;
+    private SpyMetrics $metrics;
 
     protected function setUp(): void
     {
         $this->subscriptions = new InMemorySubscriptionRepository();
-        $this->handler = new ExpireUnreachableDeviceHandler($this->subscriptions, new InlineTransactionManager(), new NullLogger());
+        $this->handler = new ExpireUnreachableDeviceHandler($this->subscriptions, new InlineTransactionManager(), new NullLogger(), $this->metrics = new SpyMetrics());
         $this->subscription = Subscription::register(
             SubscriptionId::generate(),
             ClientAppId::generate(),
@@ -44,6 +46,7 @@ final class ExpireUnreachableDeviceHandlerTest extends TestCase
         ($this->handler)($this->event($this->subscription->clientAppId()->toString()));
 
         self::assertSame(SubscriptionStatus::Expired, $this->subscription->status());
+        self::assertSame(1, $this->metrics->count('devices_expired_total'));
         self::assertSame([], $this->subscriptions->activeOfUser($this->subscription->clientAppId(), UserId::fromString('user-42')));
     }
 

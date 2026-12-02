@@ -11,5 +11,10 @@ namespace App\Delivery\Infrastructure\Channel\WebPush;
  */
 interface WebPushGateway
 {
-    public function send(WebPushRequest $request): GatewayResponse;
+    /**
+     * @param list<WebPushRequest> $requests
+     *
+     * @return list<GatewayResponse> one response per request, in the same order
+     */
+    public function sendBatch(array $requests): array;
 }

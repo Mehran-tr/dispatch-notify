@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: dispatch-notify
+    folder: Dispatch Notify
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

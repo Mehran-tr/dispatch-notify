@@ -15,6 +15,8 @@ use App\Shared\Application\Bus\MessagePublisher;
 use App\Shared\Application\Contract\DeviceDirectory;
 use App\Shared\Application\Contract\RecipientPreferences;
 use App\Shared\Application\Message\DeliverToDevice;
+use App\Shared\Application\Metrics\Metric;
+use App\Shared\Application\Metrics\Metrics;
 use App\Shared\Application\Transaction\TransactionManager;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -44,6 +46,7 @@ final readonly class FanOutNotificationHandler implements AsyncMessageHandler
         private TransactionManager $transactions,
         private ClockInterface $clock,
         private LoggerInterface $logger,
+        private Metrics $metrics,
     ) {
     }
 
@@ -79,6 +82,7 @@ final readonly class FanOutNotificationHandler implements AsyncMessageHandler
 
         if ($now > $notification->expiresAt()) {
             $notification->suppress('Expired before it could be sent.', $now);
+            $this->decided('suppressed');
 
             return;
         }
@@ -94,6 +98,7 @@ final readonly class FanOutNotificationHandler implements AsyncMessageHandler
 
         if ($decision->suppress) {
             $notification->suppress($decision->reason ?? 'Muted by the user.', $now);
+            $this->decided('suppressed');
 
             return;
         }
@@ -101,11 +106,13 @@ final readonly class FanOutNotificationHandler implements AsyncMessageHandler
         if (null !== $decision->deferUntil) {
             if ($decision->deferUntil > $notification->expiresAt()) {
                 $notification->suppress('Would expire during the recipient\'s quiet hours.', $now);
+                $this->decided('suppressed');
 
                 return;
             }
 
             $notification->defer($decision->deferUntil);
+            $this->decided('deferred');
             $this->publisher->publish($message, self::secondsBetween($now, $decision->deferUntil));
             $this->logger->info('Notification deferred', ['notificationId' => $message->notificationId, 'until' => $decision->deferUntil->format(\DATE_ATOM)]);
 
@@ -114,6 +121,7 @@ final readonly class FanOutNotificationHandler implements AsyncMessageHandler
 
         if (Category::Bulk === $notification->category() && !$this->frequencyCap->tryConsume($notification->clientAppId(), $notification->userId())) {
             $notification->suppress('Bulk frequency cap reached for this user.', $now);
+            $this->decided('suppressed');
 
             return;
         }
@@ -125,7 +133,15 @@ final readonly class FanOutNotificationHandler implements AsyncMessageHandler
         }
 
         $notification->markDispatched(\count($devices), $now);
+        $this->decided('dispatched');
+        // End-to-end latency proxy: from the moment it was allowed to go out until fan-out ran.
+        $this->metrics->observe(Metric::DISPATCH_LAG, max(0.0, (float) $now->format('U.u') - (float) $notification->notBefore()->format('U.u')), ['category' => $notification->category()->value]);
         $this->logger->info('Notification fanned out', ['notificationId' => $message->notificationId, 'devices' => \count($devices)]);
+    }
+
+    private function decided(string $decision): void
+    {
+        $this->metrics->increment(Metric::FANOUT_DECISIONS, ['decision' => $decision]);
     }
 
     private static function secondsBetween(\DateTimeImmutable $from, \DateTimeImmutable $to): int

@@ -68,8 +68,19 @@ services:
   App\Delivery\Domain\DeliveryRepository: '@App\Delivery\Infrastructure\Persistence\Doctrine\DoctrineDeliveryRepository'
   App\Preference\Domain\UserPreferencesRepository: '@App\Preference\Infrastructure\Persistence\Doctrine\DoctrineUserPreferencesRepository'
 
-  # Third-party seams
-  App\Delivery\Infrastructure\Channel\WebPush\WebPushGateway: '@App\Delivery\Infrastructure\Channel\WebPush\MinishlinkWebPushGateway'
+  # Third-party seams. WEB_PUSH_GATEWAY=simulated swaps in the load-test simulator.
+  App\Delivery\Infrastructure\Channel\WebPush\WebPushGateway: '@App\Delivery\Infrastructure\Channel\WebPush\ConfigurableWebPushGateway'
+
+  # Metrics: Prometheus with Redis storage, shared by API nodes and workers (ADR-0010).
+  App\Shared\Application\Metrics\Metrics: '@App\Shared\Infrastructure\Metrics\PrometheusMetrics'
+  Prometheus\Storage\Adapter:
+    factory: ['App\Shared\Infrastructure\Metrics\PrometheusStorageFactory', 'fromUrl']
+    arguments: ['%env(REDIS_URL)%']
+    lazy: true
+  Prometheus\CollectorRegistry:
+    arguments:
+      $storageAdapter: '@Prometheus\Storage\Adapter'
+      $registerDefaultMetrics: false
 
 when@test:
   services:
@@ -83,4 +94,7 @@ when@test:
       public: true
     # Real P-256 key generation is slow-ish and needs the library; tests use fixed keys.
     App\Tests\Support\FixedVapidKeyGenerator: ~
+    # In-process metrics storage: functional tests can scrape /metrics without Redis.
+    Prometheus\Storage\Adapter:
+      class: Prometheus\Storage\InMemory
     App\ClientApp\Application\Port\VapidKeyGenerator: '@App\Tests\Support\FixedVapidKeyGenerator'

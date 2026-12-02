@@ -29,29 +29,52 @@ final readonly class WebPushSender implements ChannelSender
 
     public function send(PushMessage $message): SendResult
     {
-        $p256dh = $message->credentials['p256dh'] ?? null;
-        $auth = $message->credentials['auth'] ?? null;
-        if (null === $p256dh || null === $auth) {
-            return SendResult::permanentFailure('Subscription is missing its encryption keys.');
+        return $this->sendBatch([$message])[0];
+    }
+
+    public function sendBatch(array $messages): array
+    {
+        /** @var array<int, SendResult> $results */
+        $results = [];
+        /** @var array<int, WebPushRequest> $requests */
+        $requests = [];
+
+        foreach ($messages as $i => $message) {
+            $p256dh = $message->credentials['p256dh'] ?? null;
+            $auth = $message->credentials['auth'] ?? null;
+            if (null === $p256dh || null === $auth) {
+                $results[$i] = SendResult::permanentFailure('Subscription is missing its encryption keys.');
+                continue;
+            }
+
+            $vapid = $this->vapidKeys->forClientApp(ClientAppId::fromString($message->clientAppId));
+            if (null === $vapid) {
+                $results[$i] = SendResult::permanentFailure('Web Push is not configured for this client app (no VAPID keys).');
+                continue;
+            }
+
+            $requests[$i] = new WebPushRequest(
+                $message->address,
+                $p256dh,
+                $auth,
+                $message->payload,
+                $message->ttlSeconds,
+                $message->urgency,
+                $message->topic,
+                $vapid,
+            );
         }
 
-        $vapid = $this->vapidKeys->forClientApp(ClientAppId::fromString($message->clientAppId));
-        if (null === $vapid) {
-            return SendResult::permanentFailure('Web Push is not configured for this client app (no VAPID keys).');
+        if ([] !== $requests) {
+            $responses = $this->gateway->sendBatch(array_values($requests));
+            foreach (array_keys($requests) as $position => $i) {
+                $results[$i] = self::classify($responses[$position] ?? new GatewayResponse(null, 'No response recorded for this request.'));
+            }
         }
 
-        $response = $this->gateway->send(new WebPushRequest(
-            $message->address,
-            $p256dh,
-            $auth,
-            $message->payload,
-            $message->ttlSeconds,
-            $message->urgency,
-            $message->topic,
-            $vapid,
-        ));
+        ksort($results);
 
-        return self::classify($response);
+        return array_values($results);
     }
 
     public static function classify(GatewayResponse $response): SendResult
