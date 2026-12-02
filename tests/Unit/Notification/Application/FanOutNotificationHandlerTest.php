@@ -19,6 +19,7 @@ use App\Shared\Domain\UserId;
 use App\Tests\Support\InlineTransactionManager;
 use App\Tests\Support\InMemoryNotificationRepository;
 use App\Tests\Support\SpyMessagePublisher;
+use App\Tests\Support\SpyMetrics;
 use App\Tests\Support\StubDeviceDirectory;
 use App\Tests\Support\StubFrequencyCap;
 use App\Tests\Support\StubRecipientPreferences;
@@ -34,6 +35,7 @@ final class FanOutNotificationHandlerTest extends TestCase
     private StubFrequencyCap $cap;
     private SpyMessagePublisher $publisher;
     private MockClock $clock;
+    private SpyMetrics $metrics;
 
     protected function setUp(): void
     {
@@ -43,6 +45,7 @@ final class FanOutNotificationHandlerTest extends TestCase
         $this->cap = new StubFrequencyCap();
         $this->publisher = new SpyMessagePublisher();
         $this->clock = new MockClock('2026-11-24 10:00:05');
+        $this->metrics = new SpyMetrics();
     }
 
     public function testPublishesOneDeliveryPerActiveDevice(): void
@@ -62,6 +65,8 @@ final class FanOutNotificationHandlerTest extends TestCase
         self::assertSame(1, $deliveries[0]->attempt);
         self::assertSame(NotificationStatus::Dispatched, $notification->status());
         self::assertSame(2, $notification->deviceCount());
+        self::assertSame(1, $this->metrics->count('fanout_decisions_total', ['decision' => 'dispatched']));
+        self::assertSame([5.0], $this->metrics->observations['dispatch_lag_seconds'] ?? null, 'created 10:00:00, fanned out 10:00:05');
     }
 
     public function testRedeliveredJobDoesNotFanOutTwice(): void
@@ -198,6 +203,7 @@ final class FanOutNotificationHandlerTest extends TestCase
             new InlineTransactionManager(),
             $this->clock,
             new NullLogger(),
+            $this->metrics,
         );
     }
 

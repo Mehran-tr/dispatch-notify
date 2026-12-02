@@ -54,6 +54,16 @@ recover: ## Recover stuck deliveries now (also runs every minute)
 partitions: ## Show delivery-log partition changes without applying them
 	$(CONSOLE) app:deliveries:partitions --dry-run
 
+## —— Observability & load test ———————————————————
+observability: ## Start Prometheus (:9090) and Grafana (:3000, dashboard "Dispatch Notify")
+	$(DC) --profile observability up -d
+
+loadtest-seed: ## Seed 1M users / 1.5M devices: make loadtest-seed app=<client-app-id> [users=1000000]
+	$(CONSOLE) app:load-test:seed --client-app=$(app) --users=$(or $(users),1000000) --reset
+
+loadtest: ## Run k6: make loadtest key=<api-key> [rate=200] [duration=5m]
+	LOADTEST_API_KEY=$(key) LOADTEST_RATE=$(or $(rate),200) LOADTEST_DURATION=$(or $(duration),5m) $(DC) --profile loadtest run --rm k6
+
 encryption-key: ## Generate an APP_ENCRYPTION_KEY (32 random bytes, base64)
 	@php -r 'echo base64_encode(random_bytes(32)), PHP_EOL;'
 
@@ -83,4 +93,6 @@ cs-fix: ## Fix coding style
 
 qa: cs stan deptrac test ## Everything CI runs
 
+
+.PHONY: observability loadtest-seed loadtest
 .PHONY: help up down logs logs-workers scale sh install migrate client-app failed failed-retry recover partitions encryption-key vapid test-db test stan deptrac cs cs-fix qa

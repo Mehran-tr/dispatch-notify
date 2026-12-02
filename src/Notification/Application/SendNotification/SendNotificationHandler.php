@@ -15,6 +15,8 @@ use App\Notification\Domain\NotificationRepository;
 use App\Notification\Domain\Urgency;
 use App\Shared\Application\Bus\CommandHandler;
 use App\Shared\Application\Bus\MessagePublisher;
+use App\Shared\Application\Metrics\Metric;
+use App\Shared\Application\Metrics\Metrics;
 use App\Shared\Domain\ClientAppId;
 use App\Shared\Domain\Exception\InvalidValue;
 use App\Shared\Domain\UserId;
@@ -34,6 +36,7 @@ final readonly class SendNotificationHandler implements CommandHandler
         private NotificationRepository $notifications,
         private MessagePublisher $publisher,
         private ClockInterface $clock,
+        private Metrics $metrics,
     ) {
     }
 
@@ -80,6 +83,7 @@ final readonly class SendNotificationHandler implements CommandHandler
         // Scheduled notifications wait in the outbox (Doctrine transport honours delays via available_at).
         $delay = max(0, $notification->notBefore()->getTimestamp() - $now->getTimestamp());
         $this->publisher->publish(new FanOutNotification($notification->id()->toString()), $delay);
+        $this->metrics->increment(Metric::NOTIFICATIONS_ACCEPTED, ['category' => $notification->category()->value]);
 
         return new AcceptedNotification($notification->id()->toString(), replayed: false);
     }

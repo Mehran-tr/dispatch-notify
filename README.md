@@ -6,10 +6,11 @@ notify a user; the service handles devices, fan-out, delivery, and per-device ou
 Designed for **1M users** (≈1.5M devices), built as a **modular monolith** with **hexagonal
 architecture** inside each module, and with architecture rules enforced in CI.
 
-> Status: **v0.4**. Intake with `Idempotency-Key`, transactional outbox, RabbitMQ, fan-out,
+> Status: **v0.5**. Intake with `Idempotency-Key`, transactional outbox, RabbitMQ, fan-out,
 > Web Push delivery, retries and crash recovery, dead-token cleanup, delivery lanes, partitioned
-> log, plus **user preferences and quiet hours, scheduling and cancellation, frequency caps,
-> HMAC request signing, per-tenant VAPID keys and Redis rate limits**. See the [roadmap](#roadmap).
+> log, preferences and quiet hours, scheduling, frequency caps, request signing, per-tenant VAPID
+> keys and rate limits, plus **batched concurrent sending, Prometheus metrics, a Grafana dashboard
+> and a reproducible 1.5M-device load test**. See the [roadmap](#roadmap).
 
 ---
 
@@ -50,7 +51,9 @@ flowchart LR
 | Tenants must not affect each other | Own VAPID keys per app (encrypted at rest), per-tenant API rate limit |
 | 80M delivery rows per month must not bloat the DB | Monthly partitions keyed on UUIDv7 `notification_id`, so the idempotency index stays enforceable; retention is `DROP TABLE` ([ADR-0007](docs/adr/0007-partitioned-delivery-log.md)) |
 | Adding FCM or APNs later | Implement `ChannelSender`. The adapter is auto-registered and no core code changes |
-| Throughput scales with load | Stateless API plus `worker-deliveries` scaled horizontally (`make scale n=8`) |
+| Throughput scales with load | Workers take batches of 50 and send them **concurrently** (one round-trip per batch, not per message); stateless API; `worker-deliveries` scales horizontally ([ADR-0010](docs/adr/0010-throughput-and-observability.md)) |
+| You can't run what you can't see | Prometheus metrics (throughput, queue depth, provider and end-to-end latency, error outcomes) and a provisioned Grafana dashboard |
+| "Designed for 1M users" must be checkable | k6 load test against 1M seeded users / 1.5M devices with a simulated push service ([docs/load-testing.md](docs/load-testing.md)) |
 
 ### Modules
 
@@ -208,6 +211,28 @@ make qa        # php-cs-fixer, PHPStan (level max), Deptrac, PHPUnit
   pipeline: intake → outbox → fan-out → send → record. The fake push service returns 201, 410, 503
   or a timeout based on the endpoint, which exercises every outcome path.
 
+## Observability
+
+```bash
+make observability     # Prometheus :9090, Grafana :3000 (dashboard "Dispatch Notify", anonymous view)
+```
+
+`/metrics` exposes everything in Prometheus format to internal networks only (`METRICS_ALLOWED_IPS`).
+The main scaling signal is **"Waiting in deliveries queues"**: if it keeps growing, add delivery
+workers (`make scale n=…`).
+
+## Load test
+
+Seed 1M users and 1.5M devices, switch to the simulated push service, and drive the API with k6.
+The full procedure, what to watch, and a results template are in **[docs/load-testing.md](docs/load-testing.md)**.
+
+```bash
+make loadtest-seed app=<client-app-id>
+make loadtest key=<api-key> rate=1700 duration=10m   # ≈ 2,500 deliveries/s
+```
+
+<!-- Results: fill in from docs/load-testing.md after a run, with the hardware it ran on. -->
+
 ## Operations
 
 | Command | Purpose |
@@ -225,7 +250,7 @@ make qa        # php-cs-fixer, PHPStan (level max), Deptrac, PHPUnit
 - [x] **v0.2**: notification intake (`Idempotency-Key`), transactional outbox, RabbitMQ, fan-out, Web Push sender
 - [x] **v0.3**: result-based retries with backoff + jitter, DLQ, dead-token cleanup, crash recovery, transactional vs bulk lanes, partitioned delivery log
 - [x] **v0.4**: user preferences, quiet hours, rate limits (Redis), scheduling and cancel, frequency caps, HMAC request signing, per-app VAPID keys
-- [ ] **v0.5**: concurrent sending (batch handler), Prometheus metrics, Grafana dashboard, k6 load test against 1.5M seeded devices
+- [x] **v0.5**: concurrent sending (batch handler), Prometheus metrics, Grafana dashboard, k6 load test against 1.5M seeded devices
 - [ ] **v1.0**: FCM sender (proves channel extensibility), final docs
 
 ## Design decisions
@@ -239,6 +264,7 @@ make qa        # php-cs-fixer, PHPStan (level max), Deptrac, PHPUnit
 7. [Delivery log partitioned monthly on UUIDv7 notification IDs](docs/adr/0007-partitioned-delivery-log.md)
 8. [Recipient preferences, scheduling and frequency caps are decided at fan-out](docs/adr/0008-preferences-scheduling-and-frequency-caps.md)
 9. [Tenant security: request signing, per-app VAPID keys, encryption at rest, rate limits](docs/adr/0009-tenant-security.md)
+10. [Batched concurrent sending, Prometheus metrics, and a reproducible load test](docs/adr/0010-throughput-and-observability.md)
 
 ## License
 

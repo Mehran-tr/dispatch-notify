@@ -15,6 +15,8 @@ use App\Shared\Application\Bus\MessagePublisher;
 use App\Shared\Application\Contract\NotificationRenderer;
 use App\Shared\Application\Contract\RenderedNotification;
 use App\Shared\Application\Message\DeliverToDevice;
+use App\Shared\Application\Metrics\Metric;
+use App\Shared\Application\Metrics\Metrics;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 
@@ -38,6 +40,7 @@ final readonly class RecoverDeliveriesHandler implements CommandHandler
         private RetryPolicy $retryPolicy,
         private ClockInterface $clock,
         private LoggerInterface $logger,
+        private Metrics $metrics,
     ) {
     }
 
@@ -70,6 +73,11 @@ final readonly class RecoverDeliveriesHandler implements CommandHandler
         }
 
         $report = new RecoveryReport($lost, $overdue, $failed);
+        foreach (['lost_attempt' => $lost, 'overdue_retry' => $overdue, 'failed' => $failed] as $kind => $count) {
+            if ($count > 0) {
+                $this->metrics->increment(Metric::DELIVERIES_RECOVERED, ['kind' => $kind], $count);
+            }
+        }
         if ($report->total() > 0) {
             $this->logger->warning('Recovered stuck deliveries', ['lostAttempts' => $lost, 'overdueRetries' => $overdue, 'failed' => $failed]);
         }

@@ -12,6 +12,7 @@ use App\Delivery\Domain\DeliveryId;
 use App\Delivery\Domain\DeliveryStatus;
 use App\Delivery\Domain\RetryPolicy;
 use App\Shared\Application\Message\DeliverToDevice;
+use App\Shared\Application\Metrics\NullMetrics;
 use App\Shared\Domain\ClientAppId;
 use App\Tests\Support\InMemoryDeliveryRepository;
 use App\Tests\Support\SpyMessagePublisher;
@@ -38,7 +39,7 @@ final class RecoverDeliveriesHandlerTest extends TestCase
         $this->publisher = new SpyMessagePublisher();
         $this->clock = new MockClock('2026-11-29 10:00:00');
         $this->policy = new RetryPolicy(maxAttempts: 5, random: static fn (int $max): int => $max);
-        $this->handler = new RecoverDeliveriesHandler($this->deliveries, $this->renderer, $this->publisher, $this->policy, $this->clock, new NullLogger());
+        $this->handler = new RecoverDeliveriesHandler($this->deliveries, $this->renderer, $this->publisher, $this->policy, $this->clock, new NullLogger(), new NullMetrics());
     }
 
     public function testLostAttemptBecomesARetry(): void

@@ -18,15 +18,24 @@ final class FakeWebPushGateway implements WebPushGateway
     /** @var list<WebPushRequest> */
     public array $sent = [];
 
-    public function send(WebPushRequest $request): GatewayResponse
-    {
-        $this->sent[] = $request;
+    /** @var list<int> size of each batch received */
+    public array $batches = [];
 
-        return match (basename((string) parse_url($request->endpoint, \PHP_URL_PATH))) {
-            'gone' => new GatewayResponse(410, 'Gone'),
-            'flaky' => new GatewayResponse(503, 'Service Unavailable'),
-            'slow' => new GatewayResponse(null, 'Operation timed out'),
-            default => new GatewayResponse(201, 'Created'),
-        };
+    public function sendBatch(array $requests): array
+    {
+        $this->batches[] = \count($requests);
+
+        $responses = [];
+        foreach ($requests as $request) {
+            $this->sent[] = $request;
+            $responses[] = match (basename((string) parse_url($request->endpoint, \PHP_URL_PATH))) {
+                'gone' => new GatewayResponse(410, 'Gone'),
+                'flaky' => new GatewayResponse(503, 'Service Unavailable'),
+                'slow' => new GatewayResponse(null, 'Operation timed out'),
+                default => new GatewayResponse(201, 'Created'),
+            };
+        }
+
+        return $responses;
     }
 }

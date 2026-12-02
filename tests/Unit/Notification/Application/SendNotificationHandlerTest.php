@@ -13,6 +13,7 @@ use App\Shared\Domain\ClientAppId;
 use App\Shared\Domain\Exception\InvalidValue;
 use App\Tests\Support\InMemoryNotificationRepository;
 use App\Tests\Support\SpyMessagePublisher;
+use App\Tests\Support\SpyMetrics;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
 
@@ -21,13 +22,14 @@ final class SendNotificationHandlerTest extends TestCase
     private InMemoryNotificationRepository $notifications;
     private SpyMessagePublisher $publisher;
     private SendNotificationHandler $handler;
+    private SpyMetrics $metrics;
     private string $clientAppId;
 
     protected function setUp(): void
     {
         $this->notifications = new InMemoryNotificationRepository();
         $this->publisher = new SpyMessagePublisher();
-        $this->handler = new SendNotificationHandler($this->notifications, $this->publisher, new MockClock('2026-11-24 10:00:00'));
+        $this->handler = new SendNotificationHandler($this->notifications, $this->publisher, new MockClock('2026-11-24 10:00:00'), $this->metrics = new SpyMetrics());
         $this->clientAppId = ClientAppId::generate()->toString();
     }
 
@@ -37,6 +39,7 @@ final class SendNotificationHandlerTest extends TestCase
 
         self::assertFalse($accepted->replayed);
         self::assertSame(1, $this->notifications->count());
+        self::assertSame(1, $this->metrics->count('notifications_accepted_total', ['category' => 'transactional']));
         $fanOuts = $this->publisher->ofType(FanOutNotification::class);
         self::assertCount(1, $fanOuts);
         self::assertSame($accepted->notificationId, $fanOuts[0]->notificationId);

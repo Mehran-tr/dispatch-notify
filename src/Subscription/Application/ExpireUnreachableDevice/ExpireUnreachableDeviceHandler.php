@@ -6,6 +6,8 @@ namespace App\Subscription\Application\ExpireUnreachableDevice;
 
 use App\Shared\Application\Bus\AsyncMessageHandler;
 use App\Shared\Application\Message\DeviceUnreachable;
+use App\Shared\Application\Metrics\Metric;
+use App\Shared\Application\Metrics\Metrics;
 use App\Shared\Application\Transaction\TransactionManager;
 use App\Shared\Domain\ClientAppId;
 use App\Shared\Domain\Exception\InvalidValue;
@@ -24,6 +26,7 @@ final readonly class ExpireUnreachableDeviceHandler implements AsyncMessageHandl
         private SubscriptionRepository $subscriptions,
         private TransactionManager $transactions,
         private LoggerInterface $logger,
+        private Metrics $metrics,
     ) {
     }
 
@@ -46,6 +49,7 @@ final readonly class ExpireUnreachableDeviceHandler implements AsyncMessageHandl
 
             if ($subscription->expire($event->reason, new \DateTimeImmutable($event->detectedAt))) {
                 $this->subscriptions->save($subscription);
+                $this->metrics->increment(Metric::DEVICES_EXPIRED);
                 $this->logger->info('Subscription expired: device unreachable', ['subscriptionId' => $event->subscriptionId]);
             }
         });

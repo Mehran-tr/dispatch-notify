@@ -1,0 +1,10 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # One target is enough: API nodes and workers write into the same Redis-backed registry.
+  - job_name: dispatch-notify
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['php:80']
