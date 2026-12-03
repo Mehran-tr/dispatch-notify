@@ -1,16 +1,24 @@
 # Dispatch Notify
 
+[![CI](https://github.com/Mehran-tr/dispatch-notify/actions/workflows/ci.yml/badge.svg)](https://github.com/Mehran-tr/dispatch-notify/actions/workflows/ci.yml)
+![PHP 8.4](https://img.shields.io/badge/PHP-8.4-777bb4)
+![Symfony 7.4 LTS](https://img.shields.io/badge/Symfony-7.4%20LTS-black)
+![PHPStan level max](https://img.shields.io/badge/PHPStan-level%20max-brightgreen)
+
 A multi-tenant **push notification service** built with Symfony. Client applications call one API to
 notify a user; the service handles devices, fan-out, delivery, and per-device outcomes.
 
 Designed for **1M users** (≈1.5M devices), built as a **modular monolith** with **hexagonal
 architecture** inside each module, and with architecture rules enforced in CI.
 
-> Status: **v0.5**. Intake with `Idempotency-Key`, transactional outbox, RabbitMQ, fan-out,
-> Web Push delivery, retries and crash recovery, dead-token cleanup, delivery lanes, partitioned
-> log, preferences and quiet hours, scheduling, frequency caps, request signing, per-tenant VAPID
-> keys and rate limits, plus **batched concurrent sending, Prometheus metrics, a Grafana dashboard
-> and a reproducible 1.5M-device load test**. See the [roadmap](#roadmap).
+> Status: **v1.0**. Browsers (Web Push) and Android/iOS (FCM) behind one API, with an outbox,
+> idempotent delivery, retries, crash recovery, dead-token cleanup, user preferences, scheduling,
+> per-tenant security, concurrent batched sending, metrics and a load-test kit.
+> See the [changelog](CHANGELOG.md).
+
+**Contents:** [Architecture](#architecture) · [Getting started](#getting-started) · [API](#api) ·
+[Channels](#channels) · [Quality gates](#quality-gates) · [Observability](#observability) ·
+[Load test](#load-test) · [Operations](#operations) · [Known limits](#known-limits) · [Design decisions](#design-decisions)
 
 ---
 
@@ -25,9 +33,11 @@ flowchart LR
     MQ --> DW[worker-deliveries ×N<br/>transactional first]
     DW -- "claim → send → record" --> DB
     DW -. "retry n+1, delayed" .-> MQ
-    DW -- "VAPID + aes128gcm" --> PS[Push services<br/>FCM / Mozilla / Apple]
+    DW -- "Web Push: VAPID + aes128gcm" --> PS[Browser push services<br/>Google / Mozilla / Apple]
     PS --> B[Browser service worker]
-    DW -- "410 Gone → DeviceUnreachable" --> DB
+    DW -- "FCM HTTP v1 + OAuth2" --> FCM[Firebase Cloud Messaging]
+    FCM --> M[Android / iOS app]
+    DW -- "410 / UNREGISTERED → DeviceUnreachable" --> DB
     OW -- "every minute: recover stuck deliveries" --> DB
 ```
 
@@ -50,7 +60,7 @@ flowchart LR
 | A leaked API key must not be enough | HMAC request signing with replay guard; mandatory per app ([ADR-0009](docs/adr/0009-tenant-security.md)) |
 | Tenants must not affect each other | Own VAPID keys per app (encrypted at rest), per-tenant API rate limit |
 | 80M delivery rows per month must not bloat the DB | Monthly partitions keyed on UUIDv7 `notification_id`, so the idempotency index stays enforceable; retention is `DROP TABLE` ([ADR-0007](docs/adr/0007-partitioned-delivery-log.md)) |
-| Adding FCM or APNs later | Implement `ChannelSender`. The adapter is auto-registered and no core code changes |
+| Android and iOS, not only browsers | FCM HTTP v1 sender added as one `ChannelSender`, auto-registered, with **no domain or application changes** ([ADR-0011](docs/adr/0011-fcm-channel.md)) |
 | Throughput scales with load | Workers take batches of 50 and send them **concurrently** (one round-trip per batch, not per message); stateless API; `worker-deliveries` scales horizontally ([ADR-0010](docs/adr/0010-throughput-and-observability.md)) |
 | You can't run what you can't see | Prometheus metrics (throughput, queue depth, provider and end-to-end latency, error outcomes) and a provisioned Grafana dashboard |
 | "Designed for 1M users" must be checkable | k6 load test against 1M seeded users / 1.5M devices with a simulated push service ([docs/load-testing.md](docs/load-testing.md)) |
@@ -99,6 +109,9 @@ make client-app name=demo       # prints the API key, signing secret and VAPID p
 1. Each client app gets its own VAPID key pair, so there's nothing to configure for Web Push. Set a
    real `VAPID_SUBJECT` (`mailto:you@example.com`) in `.env.local`. For production, also set
    `APP_ENCRYPTION_KEY` (`make encryption-key`).
+
+   For Android/iOS, download the Firebase service account key to `var/fcm-key.json` and run
+   `make fcm app=<client-app-id> key=var/fcm-key.json` (see [Channels](#channels)).
 
    Behind a proxy? See [Docker behind a proxy](docs/docker-behind-proxy.md).
 2. `cp client/.env.example client/.env.local`, paste the API key, then run `docker compose restart client`.
@@ -209,7 +222,10 @@ make qa        # php-cs-fixer, PHPStan (level max), Deptrac, PHPUnit
 - **Functional tests** boot the real kernel against PostgreSQL. In the test environment the
   transports are `sync://` and the push service is a fake, so one HTTP request runs the whole
   pipeline: intake → outbox → fan-out → send → record. The fake push service returns 201, 410, 503
-  or a timeout based on the endpoint, which exercises every outcome path.
+  or a timeout based on the endpoint, which exercises every outcome path. Google (OAuth2 and FCM)
+  is faked through HttpClient's `mock_response_factory`; no test ever leaves the machine.
+- CI runs every check on each push and reports all failures at once. `make hooks` runs the same
+  checks locally before `git push`.
 
 ## Observability
 
@@ -231,7 +247,8 @@ make loadtest-seed app=<client-app-id>
 make loadtest key=<api-key> rate=1700 duration=10m   # ≈ 2,500 deliveries/s
 ```
 
-<!-- Results: fill in from docs/load-testing.md after a run, with the hardware it ran on. -->
+**Results:** not published yet. Numbers will be added to [docs/load-testing.md](docs/load-testing.md#4-record)
+together with the hardware they ran on; a figure without its environment is not a claim worth making.
 
 ## Operations
 
@@ -241,8 +258,46 @@ make loadtest key=<api-key> rate=1700 duration=10m   # ≈ 2,500 deliveries/s
 | `make scale n=4` | Run 4 delivery workers |
 | `make recover` | Recover stuck deliveries now (also runs every minute) |
 | `make partitions` | Preview delivery-log partition changes (applied daily at 03:15) |
+| `make fcm app=<id> key=var/fcm-key.json` | Attach a Firebase service account to a client app (stored encrypted; `var/` is git-ignored) |
 | `make failed` / `make failed-retry` | Inspect / replay the dead-letter queue (handler errors only) |
 | http://localhost:15672 | RabbitMQ management UI (login `app` / `app`) |
+
+## Channels
+
+| Channel | `channel` | `endpoint` holds | Credentials |
+|---|---|---|---|
+| Web Push (browsers) | `web_push` | push service URL, plus `keys.p256dh` / `keys.auth` | per-app VAPID keys, generated on app creation |
+| FCM (Android, iOS via Firebase) | `fcm` | FCM registration token | per-app service account: `php bin/console app:client-app:configure-fcm <app-id> key.json` |
+
+Register an Android device the same way as a browser:
+
+```bash
+curl -X POST http://localhost:8080/v1/subscriptions -H "X-Api-Key: $API_KEY" -H 'Content-Type: application/json' \
+  -d '{"userId":"user-42","channel":"fcm","endpoint":"<FCM registration token>"}'
+```
+
+### Adding a channel
+
+1. Add the case to `Subscription/Domain/Channel` and an address value object (validation only).
+2. Implement `Delivery/Domain/Channel/ChannelSender` in `Delivery/Infrastructure/Channel/<Name>/`:
+   map `PushMessage` to the provider request and every provider answer to a `SendResult`
+   (`sent`, `transientFailure`, `permanentFailure`, `deviceGone`). Send batches concurrently.
+3. If it needs per-tenant credentials, add a Shared contract and implement it in ClientApp.
+
+Retries, idempotency, dead-token cleanup, preferences and metrics come for free. `FcmSender`
+is the worked example.
+
+## Known limits
+
+Deliberate scope choices, not oversights:
+
+- **Throughput is designed, not yet measured at scale.** The capacity model and load-test kit are
+  in place; published numbers will follow a recorded run.
+- **No APNs-direct channel.** iOS is reached through FCM. APNs would be a third `ChannelSender`.
+- **Provider quotas are not modelled.** Large FCM broadcasts may need provider-side quota increases
+  or spreading over time.
+- **Single region, single PostgreSQL primary.** Read replicas and multi-region are out of scope.
+- **No admin UI.** Client apps and credentials are managed with console commands.
 
 ## Roadmap
 
@@ -251,7 +306,7 @@ make loadtest key=<api-key> rate=1700 duration=10m   # ≈ 2,500 deliveries/s
 - [x] **v0.3**: result-based retries with backoff + jitter, DLQ, dead-token cleanup, crash recovery, transactional vs bulk lanes, partitioned delivery log
 - [x] **v0.4**: user preferences, quiet hours, rate limits (Redis), scheduling and cancel, frequency caps, HMAC request signing, per-app VAPID keys
 - [x] **v0.5**: concurrent sending (batch handler), Prometheus metrics, Grafana dashboard, k6 load test against 1.5M seeded devices
-- [ ] **v1.0**: FCM sender (proves channel extensibility), final docs
+- [x] **v1.0**: FCM sender (proves channel extensibility), final docs
 
 ## Design decisions
 
@@ -265,6 +320,13 @@ make loadtest key=<api-key> rate=1700 duration=10m   # ≈ 2,500 deliveries/s
 8. [Recipient preferences, scheduling and frequency caps are decided at fan-out](docs/adr/0008-preferences-scheduling-and-frequency-caps.md)
 9. [Tenant security: request signing, per-app VAPID keys, encryption at rest, rate limits](docs/adr/0009-tenant-security.md)
 10. [Batched concurrent sending, Prometheus metrics, and a reproducible load test](docs/adr/0010-throughput-and-observability.md)
+11. [FCM as the second channel, with no core changes](docs/adr/0011-fcm-channel.md)
+
+Ideas after v1.0: APNs-direct channel, per-tenant delivery webhooks, admin UI, published load-test results.
+
+## Contributing
+
+Branch naming, commit style and the release process are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

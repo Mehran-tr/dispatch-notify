@@ -42,6 +42,9 @@ migrate: ## Run database migrations
 client-app: ## Create a client app: make client-app name=acme [args=--require-signing]
 	$(CONSOLE) app:client-app:create $(name) $(args)
 
+fcm: ## Attach a Firebase service account: make fcm app=<client-app-id> key=var/fcm-key.json (path inside the project)
+	$(CONSOLE) app:client-app:configure-fcm $(app) $(key)
+
 failed: ## Dead-letter queue: messages whose handler kept failing
 	$(CONSOLE) messenger:failed:show
 
@@ -93,6 +96,9 @@ cs-fix: ## Fix coding style
 
 qa: cs stan deptrac test ## Everything CI runs
 
+hooks: ## Run `make qa` automatically before every git push
+	git config core.hooksPath .githooks
+	@echo "pre-push hook enabled (.githooks/pre-push)"
 
-.PHONY: observability loadtest-seed loadtest
+.PHONY: observability loadtest-seed loadtest hooks fcm
 .PHONY: help up down logs logs-workers scale sh install migrate client-app failed failed-retry recover partitions encryption-key vapid test-db test stan deptrac cs cs-fix qa
