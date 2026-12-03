@@ -48,6 +48,7 @@ services:
   App\Shared\Application\Contract\NotificationRenderer: '@App\Notification\Infrastructure\Contract\RepositoryNotificationRenderer'
   App\Shared\Application\Contract\RecipientPreferences: '@App\Preference\Infrastructure\Contract\RepositoryRecipientPreferences'
   App\Shared\Application\Contract\VapidKeyProvider: '@App\ClientApp\Infrastructure\Contract\RepositoryVapidKeyProvider'
+  App\Shared\Application\Contract\FcmCredentialsProvider: '@App\ClientApp\Infrastructure\Contract\RepositoryFcmCredentialsProvider'
 
   # Module ports
   App\ClientApp\Application\Port\SecretCipher: '@App\ClientApp\Infrastructure\Crypto\SodiumSecretCipher'
@@ -94,7 +95,15 @@ when@test:
       public: true
     # Real P-256 key generation is slow-ish and needs the library; tests use fixed keys.
     App\Tests\Support\FixedVapidKeyGenerator: ~
+    # Fake oauth2.googleapis.com + fcm.googleapis.com (framework.http_client.mock_response_factory).
+    App\Tests\Support\FakeGoogleApis:
+      public: true
     # In-process metrics storage: functional tests can scrape /metrics without Redis.
     Prometheus\Storage\Adapter:
       class: Prometheus\Storage\InMemory
     App\ClientApp\Application\Port\VapidKeyGenerator: '@App\Tests\Support\FixedVapidKeyGenerator'
+
+when@dev:
+  services:
+    # PHPStan analyses against the dev container; tests replace Google HTTP calls at runtime.
+    App\Tests\Support\FakeGoogleApis: ~

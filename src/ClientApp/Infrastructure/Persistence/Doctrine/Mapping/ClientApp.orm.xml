@@ -19,5 +19,6 @@
         <field name="requireSignedRequests" column="require_signed_requests" type="boolean"/>
         <field name="vapidPublicKey" column="vapid_public_key" type="string" length="100" nullable="true"/>
         <field name="encryptedVapidPrivateKey" column="vapid_private_key" type="text" nullable="true"/>
+        <field name="encryptedFcmServiceAccount" column="fcm_service_account" type="text" nullable="true"/>
     </entity>
 </doctrine-mapping>

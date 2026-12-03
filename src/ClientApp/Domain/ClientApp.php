@@ -24,6 +24,7 @@ class ClientApp
     private bool $requireSignedRequests = false;
     private ?string $vapidPublicKey = null;
     private ?string $encryptedVapidPrivateKey = null;
+    private ?string $encryptedFcmServiceAccount = null;
 
     private function __construct(
         private ClientAppId $id,
@@ -84,6 +85,17 @@ class ClientApp
     public function requiresSignedRequests(): bool
     {
         return $this->requireSignedRequests && null !== $this->encryptedSigningSecret;
+    }
+
+    /** Sets or replaces the Firebase service account this app sends FCM messages with (ciphertext). */
+    public function configureFcm(string $encryptedServiceAccount): void
+    {
+        $this->encryptedFcmServiceAccount = $encryptedServiceAccount;
+    }
+
+    public function encryptedFcmServiceAccount(): ?string
+    {
+        return $this->encryptedFcmServiceAccount;
     }
 
     public function vapidPublicKey(): ?string

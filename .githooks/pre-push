@@ -1,0 +1,13 @@
+#!/bin/sh
+# Runs the same checks as CI before every push (install once: make hooks).
+# Skip in an emergency with: git push --no-verify
+set -e
+
+if ! docker compose ps --status running --services 2>/dev/null | grep -qx php; then
+    echo "pre-push: the 'php' container is not running (make up); skipping QA checks." >&2
+    exit 0
+fi
+
+echo "pre-push: running make qa (code style, PHPStan, Deptrac, PHPUnit)..."
+# -T: git hooks have no TTY.
+make qa PHP="docker compose exec -T php" CONSOLE="docker compose exec -T php php bin/console"

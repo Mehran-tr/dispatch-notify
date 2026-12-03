@@ -11,3 +11,7 @@
 /client/dist/
 /client/.env.local
 /.env.docker
+
+# Firebase service account keys: store with `make fcm`, never commit.
+*-firebase-adminsdk-*.json
+*service-account*.json
